@@ -1,9 +1,9 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Native to game callback path (Stash Native 3.0.0)
 //
-// Native → game callback path for Stash events.
-// Platform bridges (JNI / extern "C") call Handle* below; each event is broadcast on UStashSubsystem
-// (Blueprint/C++ recommended) and on legacy static UStashBlueprint delegates (C++ backward compat).
-// Bind to one path only — binding both fires your handler twice.
+// The platform bridges (StashHelper.java through JNI, StashIOSBridge.mm) call the Handle* functions
+// below on the platform UI thread. Each event is copied, queued for the game thread, and broadcast on
+// UStashSubsystem there, in the order it arrived.
 
 #include "StashBlueprint.h"
 #include "Stash.h"
@@ -12,18 +12,6 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
-#include "GameFramework/Actor.h"
-#include "GameFramework/PlayerController.h"
-
-FOnStashPaymentSuccess UStashBlueprint::OnPaymentSuccess;
-FOnStashPaymentFailure UStashBlueprint::OnPaymentFailure;
-FOnStashDialogDismissed UStashBlueprint::OnDialogDismissed;
-FOnStashOptInResponse UStashBlueprint::OnOptInResponse;
-FOnStashPageLoaded UStashBlueprint::OnPageLoaded;
-FOnStashNetworkError UStashBlueprint::OnNetworkError;
-FOnStashExternalPayment UStashBlueprint::OnExternalPayment;
-FOnStashPurchaseProcessing UStashBlueprint::OnPurchaseProcessing;
-FOnStashProcessingCompleted UStashBlueprint::OnProcessingCompleted;
 
 namespace
 {
@@ -67,30 +55,24 @@ namespace
 	}
 
 	/**
-	 * Native callbacks may arrive off the game thread (Android JNI thread, iOS main thread).
-	 * Resolve engine/UObject state — the subsystem and the editor-preview world — ONLY inside the
-	 * game-thread lambda. Doing it on the calling thread would race world creation/teardown and GC
-	 * (GetStashSubsystemFromContext walks the world list / game instances) and tear the non-atomic
-	 * TWeakObjectPtr copy of GEditorPreviewCallbackWorld. Capture only the payload broadcasts.
+	 * Native callbacks arrive off the game thread (Android main thread, iOS main thread). Resolve the
+	 * subsystem and the editor preview world only inside the game-thread task: doing it on the calling
+	 * thread would race world creation and teardown and garbage collection. Capture payloads only.
+	 * Game-thread tasks run in submission order, so events keep their native order.
 	 */
-	template<typename FSubBroadcast, typename FStaticBroadcast>
-	void BroadcastStashCallback(FSubBroadcast&& SubBroadcast, FStaticBroadcast&& StaticBroadcast)
+	template <typename FBroadcast>
+	void BroadcastStashEvent(const TCHAR* EventName, FBroadcast&& Broadcast)
 	{
-		AsyncTask(ENamedThreads::GameThread, [
-			SubBroadcast = Forward<FSubBroadcast>(SubBroadcast),
-			StaticBroadcast = Forward<FStaticBroadcast>(StaticBroadcast)
-		]() mutable {
-			// Resolves subsystem via the current play/preview world (reads GEditorPreviewCallbackWorld internally).
-			UStashSubsystem* Sub = GetStashSubsystemFromContext(nullptr);
-			if (Sub)
+		AsyncTask(ENamedThreads::GameThread, [EventName, Broadcast = Forward<FBroadcast>(Broadcast)]() mutable
+		{
+			if (UStashSubsystem* Sub = GetStashSubsystemFromContext(nullptr))
 			{
-				SubBroadcast(Sub);
+				Broadcast(*Sub);
 			}
 			else
 			{
-				UE_LOG(LogStash, Warning, TEXT("[Stash] Subsystem callback skipped (no UStashSubsystem). Use Get Stash Subsystem during PIE and open checkout from Play, not the preview tab alone."));
+				UE_LOG(LogStash, Warning, TEXT("[Stash] %s dropped: no game instance with a Stash Subsystem. In the editor, open Stash UI during Play In Editor."), EventName);
 			}
-			StaticBroadcast();
 		});
 	}
 }
@@ -117,77 +99,67 @@ UStashSubsystem* UStashBlueprint::GetStashSubsystem(UObject* WorldContextObject)
 }
 
 // ---------------------------------------------------------------------------
-// Native callback entry points (StashHelper.java / StashNativeCardWrapper.mm)
+// Native callback entry points (StashHelper.java, StashIOSBridge.mm, editor preview)
 // ---------------------------------------------------------------------------
 
-void UStashBlueprint::HandlePaymentSuccess()
+void UStashBlueprint::HandlePaymentSuccess(const FString& Order)
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Payment success callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnPaymentSuccess.Broadcast(); },
-		[]() { UStashBlueprint::OnPaymentSuccess.Broadcast(); });
+	// The order payload can carry purchase details; log its length only.
+	UE_LOG(LogStash, Log, TEXT("[Stash] Payment success (order length %d)"), Order.Len());
+	BroadcastStashEvent(TEXT("OnPaymentSuccess"), [Order](UStashSubsystem& Sub) { Sub.OnPaymentSuccess.Broadcast(Order); });
 }
 
 void UStashBlueprint::HandlePaymentFailure()
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Payment failure callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnPaymentFailure.Broadcast(); },
-		[]() { UStashBlueprint::OnPaymentFailure.Broadcast(); });
+	UE_LOG(LogStash, Log, TEXT("[Stash] Payment failure"));
+	BroadcastStashEvent(TEXT("OnPaymentFailure"), [](UStashSubsystem& Sub) { Sub.OnPaymentFailure.Broadcast(); });
 }
 
-void UStashBlueprint::HandleDialogDismissed()
+void UStashBlueprint::HandleCardDismissed()
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Dialog dismissed callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnDialogDismissed.Broadcast(); },
-		[]() { UStashBlueprint::OnDialogDismissed.Broadcast(); });
-}
-
-void UStashBlueprint::HandleOptInResponse(const FString& OptInType)
-{
-	UE_LOG(LogStash, Log, TEXT("[Stash] Opt-in response received: %s"), *OptInType);
-	BroadcastStashCallback(
-		[OptInType](UStashSubsystem* Sub) { Sub->OnOptInResponse.Broadcast(OptInType); },
-		[OptInType]() { UStashBlueprint::OnOptInResponse.Broadcast(OptInType); });
+	UE_LOG(LogStash, Log, TEXT("[Stash] Card dismissed"));
+	BroadcastStashEvent(TEXT("OnCardDismissed"), [](UStashSubsystem& Sub) { Sub.OnCardDismissed.Broadcast(); });
 }
 
 void UStashBlueprint::HandlePageLoaded(float LoadTimeMs)
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Page loaded callback received: %.2f ms"), LoadTimeMs);
-	BroadcastStashCallback(
-		[LoadTimeMs](UStashSubsystem* Sub) { Sub->OnPageLoaded.Broadcast(LoadTimeMs); },
-		[LoadTimeMs]() { UStashBlueprint::OnPageLoaded.Broadcast(LoadTimeMs); });
+	UE_LOG(LogStash, Log, TEXT("[Stash] Page loaded in %.0f ms"), LoadTimeMs);
+	BroadcastStashEvent(TEXT("OnPageLoaded"), [LoadTimeMs](UStashSubsystem& Sub) { Sub.OnPageLoaded.Broadcast(LoadTimeMs); });
 }
 
 void UStashBlueprint::HandleNetworkError()
 {
-	UE_LOG(LogStash, Warning, TEXT("[Stash] Network error callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnNetworkError.Broadcast(); },
-		[]() { UStashBlueprint::OnNetworkError.Broadcast(); });
+	UE_LOG(LogStash, Warning, TEXT("[Stash] Network error"));
+	BroadcastStashEvent(TEXT("OnNetworkError"), [](UStashSubsystem& Sub) { Sub.OnNetworkError.Broadcast(); });
 }
 
 void UStashBlueprint::HandleExternalPayment(const FString& URL)
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] External payment URL: %s"), *URL);
-	BroadcastStashCallback(
-		[URL](UStashSubsystem* Sub) { Sub->OnExternalPayment.Broadcast(URL); },
-		[URL]() { UStashBlueprint::OnExternalPayment.Broadcast(URL); });
+	// Payment URLs carry session tokens; log the length only.
+	UE_LOG(LogStash, Log, TEXT("[Stash] External payment (URL length %d)"), URL.Len());
+	BroadcastStashEvent(TEXT("OnExternalPayment"), [URL](UStashSubsystem& Sub) { Sub.OnExternalPayment.Broadcast(URL); });
 }
 
-void UStashBlueprint::HandlePurchaseProcessing()
+void UStashBlueprint::HandleBrowserDismissed()
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Purchase processing callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnPurchaseProcessing.Broadcast(); },
-		[]() { UStashBlueprint::OnPurchaseProcessing.Broadcast(); });
+	UE_LOG(LogStash, Log, TEXT("[Stash] Browser dismissed"));
+	BroadcastStashEvent(TEXT("OnBrowserDismissed"), [](UStashSubsystem& Sub) { Sub.OnBrowserDismissed.Broadcast(); });
 }
 
-void UStashBlueprint::HandleProcessingCompleted()
+void UStashBlueprint::HandleQrCodeScanned(const FString& Content)
 {
-	UE_LOG(LogStash, Log, TEXT("[Stash] Processing completed callback received"));
-	BroadcastStashCallback(
-		[](UStashSubsystem* Sub) { Sub->OnProcessingCompleted.Broadcast(); },
-		[]() { UStashBlueprint::OnProcessingCompleted.Broadcast(); });
+	UE_LOG(LogStash, Log, TEXT("[Stash] QR code scanned (length %d)"), Content.Len());
+	BroadcastStashEvent(TEXT("OnQrCodeScanned"), [Content](UStashSubsystem& Sub) { Sub.OnQrCodeScanned.Broadcast(Content); });
+}
+
+void UStashBlueprint::HandleScannerDismissed()
+{
+	UE_LOG(LogStash, Log, TEXT("[Stash] Scanner dismissed"));
+	BroadcastStashEvent(TEXT("OnScannerDismissed"), [](UStashSubsystem& Sub) { Sub.OnScannerDismissed.Broadcast(); });
+}
+
+void UStashBlueprint::HandleScannerError(EStashScannerError Error, const FString& Message)
+{
+	UE_LOG(LogStash, Warning, TEXT("[Stash] Scanner error %s: %s"), *UEnum::GetValueAsString(Error), *Message);
+	BroadcastStashEvent(TEXT("OnScannerError"), [Error, Message](UStashSubsystem& Sub) { Sub.OnScannerError.Broadcast(Error, Message); });
 }

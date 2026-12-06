@@ -1,550 +1,187 @@
-# Stash for Unreal Engine 5
+# Stash for Unreal Engine [![Lint](https://github.com/stashgg/stash-unreal/actions/workflows/lint.yml/badge.svg)](https://github.com/stashgg/stash-unreal/actions/workflows/lint.yml)
 
 <p align="left">
-  <img src="https://github.com/stashgg/stash-native/raw/main/.github/assets/stash_unreal.png" width="128" height="128" alt="Stash Unreal Logo"/>
+  <img src="https://github.com/stashgg/stash-native/raw/main/docs/assets/images/stash_unreal_rounded.png" width="128" height="128" alt="Stash for Unreal Engine"/>
 </p>
 
-Unreal Engine plugin wrapper for [stash-native](https://github.com/stashgg/stash-native), enabling Stash Pay IAP checkout and webshop presentation on Android and iOS via C++ and Blueprints. The plugin uses **Stash Native** (**2.3.0**).
+Unreal Engine plugin for the [Stash Native SDK](https://stashgg.github.io/stash-native/) 3.0.0: Stash Pay checkout, pre-authenticated webshops and QR code account linking inside your Unreal game on Android and iOS, from Blueprint or C++.
+
+This README covers what is specific to Unreal: installing the plugins, the Blueprint and C++ API, packaging, and the editor preview. How the card, browser, scanner and callbacks behave is documented once, for every platform, in the native docs:
+
+- [Checkout Card](https://stashgg.github.io/stash-native/usage/checkout-card.html)
+- [In-Game Browser](https://stashgg.github.io/stash-native/usage/browser.html)
+- [QR Code Linking](https://stashgg.github.io/stash-native/usage/codelink.html)
+- [Callbacks](https://stashgg.github.io/stash-native/usage/callbacks.html)
+- [Engine wrappers](https://stashgg.github.io/stash-native/architecture/engine-wrappers.html)
+
+> **3.0.0 is a breaking update from 2.x.** See [Upgrading from 2.x](#upgrading-from-2x).
 
 ## Requirements
 
-- Unreal Engine 5.0+ (sample project targets **5.7**)
-- iOS 13.0+ / Android API 21+ (the bundled **StashNative.xcframework** declares `MinimumOSVersion` 13.0)
-- Xcode (iOS), Visual Studio (Windows/Android), Android SDK (Android)
+- Unreal Engine 5, tested with 5.8 (the sample project's engine)
+- iOS 15.0+
+- Android: the engine's minimum (API 26 on UE 5.8), compileSdk 34+
+- The engine's iOS and Android target platforms, with Xcode and the Android SDK and NDK the engine asks for
 
-## Sample / Downloads
+## Installation
 
-### Run the sample
+Copy the plugin folders into your project's `Plugins/` folder, then enable them under **Edit → Plugins → Mobile** and restart the editor.
 
-1. Clone this repo and open **`StashUnreal5.uproject`** in Unreal Engine 5.
-2. In the Content Browser, open **`Content/StashUnrealSample/Maps/Stash_SampleScene`**.
-3. Press **Play**. The level spawns **`WBP_StashUI`** — the demo widget with Open Card, Open Modal, Open Browser, optional keep-alive, Android checkout backdrop capture, and **Get Stash Subsystem** callbacks.
-4. To inspect or copy the wiring, open **`Content/StashUnrealSample/Blueprints/WBP_StashUI`** in the Widget Blueprint editor (hover Stash nodes/pins for tooltips).
+| Plugin | Folder |
+|--------|--------|
+| **Stash** (required) | `Plugins/Stash` |
+| **Stash Code Link** (optional, QR scanner) | `Plugins/StashCodeLink` |
 
-The sample keep-alive config uses the example notification icon **`stash_icon`**, shipped under **`StashUnrealSample/Android/res/drawable/`** (copied into the APK by **`StashUnreal5_UPL_Android.xml`** — not part of the Stash plugin).
+Both plugins carry their native binaries (`ThirdParty/`), so there is nothing to download.
 
-### Use in your project
+### Android
 
-Copy the **`Plugins/Stash/`** folder into your project’s **`Plugins/`** directory and enable the plugin under **Edit → Plugins → Mobile → Stash**.
+`Plugins/Stash/Source/Stash/Stash_UPL_Android.xml` adds the Stash Native AAR and the libraries it needs to the Gradle project when you package: `androidx.core:core:1.12.0`, `androidx.webkit:webkit:1.11.0`, `androidx.window:window:1.4.0`, `androidx.window:window-java:1.4.0` and `androidx.browser:browser:1.7.0` (Chrome Custom Tabs). Stash Code Link adds CameraX 1.4.2 and ZXing 3.5.3, and its AAR merges the `CAMERA` permission into your manifest.
 
-**Editor checkout preview (optional):** If your Unreal Engine build includes the **Web Browser** plugin, enable it under **Edit → Plugins → Web Browser**, rebuild the editor, then use **Window → Stash Preview**. The project does **not** require Web Browser to open — Stash mobile builds are unaffected.
+- **R8 needs no extra rules.** The AAR ships its consumer rules, and the UPL keeps the plugin's JNI classes (`com.Plugins.**`).
+- **The UPL also touches the Gradle project.** It sets `android.useAndroidX` and `android.enableJetifier`, and rewrites legacy `android.support.*` references in the generated Java sources to AndroidX; packaging logs show those as `Updating ... in file ...`.
 
-## Unreal Editor Preview
+### iOS
 
-The plugin includes an editor-only checkout preview (similar to [stash-unity’s editor simulator](https://github.com/stashgg/stash-unity)). Test Stash Pay card, modal, and browser flows on Windows/macOS without deploying to a device.
+`StashNative.framework` (and `StashNativeCodeLink.framework`) are embedded and signed with your app; no setup needed. For the QR scanner, add a camera usage text under **Project Settings → Platforms → iOS → Additional Plist Data**:
 
-### Setup
+```xml
+<key>NSCameraUsageDescription</key><string>Scan a Stash webshop QR code to link your account.</string>
+```
 
-1. Enable **Stash** under **Edit → Plugins**, then restart the editor.
-2. **Optional (preview webview):** If **Web Browser** appears in the plugin list, enable it, rebuild, and restart.
-3. Open **Window → Stash Preview** (dock tab on the right).
-4. Optional: **Edit → Project Settings → Plugins → Stash** — toggle **Enable Editor Preview**, browser mode, default device preset, **Show Device Chrome**, and the Custom device platform/size.
+### Sample
 
-### Device presets & platform emulation
+Open `StashUnreal5.uproject` in Unreal Engine 5.8, open the map `Content/StashUnrealSample/Maps/Stash_SampleScene` and press **Play**. The widget `Content/StashUnrealSample/Blueprints/WBP_StashUI` wires every Stash node and event; open it to see or copy the graph. It uses the native test page (`https://test.stashpreview.com/`), so no backend is needed.
 
-The preview device dropdown covers **iOS and Android phones and tablets**: iPhone SE / 14 / 14 Pro / 14 Pro Max, iPad, iPad Pro, Pixel 8, Galaxy S24, Pixel Tablet, Galaxy Tab S9, plus Custom (platform and size from Project Settings). Each preset carries its **platform, safe-area insets, notch/punch-hole style, and keyboard heights**, and the panel shows the physical resolution (e.g. `@3x → 1179 x 2556 px`).
-
-Selecting a preset switches platform **behavior**, not just the frame:
-
-- **Android:** **Close Browser** becomes a no-op (Chrome Custom Tabs cannot be closed by the app — a warning is logged, matching device), the **Back (Android)** button (or **Esc** while the panel is focused) simulates the back gesture (hides the keyboard first, then dismisses — blocked while processing or when `bAllowDismiss` is off), and the keep-alive APIs render a **notification mock** over the browser preview.
-- **iOS:** Close Browser closes the session (Safari View Controller parity); there is no back gesture.
-
-**Safe areas & device chrome:** the frame renders a bezel, status bar, notch / Dynamic Island / punch-hole, and home indicator / gesture bar per preset (toggle with **Show device chrome**). Layout respects insets like the native SDK: the bottom-drawer card's web content sits above the home indicator / gesture bar (sheet background fills the inset zone), card expand stops below the status bar, and centered sheets center within the safe area.
-
-**Keyboard simulation:** focusing an input field in the checkout page shows a platform-styled soft-keyboard mock (numeric fields get the number pad). The webview viewport shrinks like `visualViewport` / `adjustResize`, the focused field scrolls into view, and the web *content* is inset above the keyboard so the focused field stays visible. A bottom-drawer card **auto-expands** to its max height when the keyboard shows (and collapses back when the keyboard hides, if the keyboard was what expanded it) so the field clears the keyboard, matching device behavior; centered modals shift up instead. Use the **Show/Hide keyboard** button to test without focusing a field.
-
-### Usage
-
-When **Enable Editor Preview** is on, calls to **Open Card**, **Open Modal**, and related APIs during **Play-In-Editor** are intercepted and shown in the preview panel with a phone-sized webview, dim overlay, and card/modal chrome driven by your Blueprint config.
-
-**Config-driven layout:** The preview reads `FStashCardConfig` / `FStashModalConfig` from each open call and applies native-aligned sizing:
-
-- **Card (phone):** bottom drawer — full width × `CardHeightRatioPortrait` in portrait; `CardWidthRatioLandscape` × `CardHeightRatioLandscape` in landscape.
-- **Card (tablet):** iPad / iPad Pro presets (or Custom when its **larger** dimension ≥ 768 **and** its **smaller** dimension ≥ 600 — so a 390×800 phone-shaped custom device is not treated as a tablet) use `TabletWidth/HeightRatio*` and a **centered** sheet, not a bottom drawer.
-- **Card `bForcePortrait`:** portrait ratios even if the preview device is landscape; landscape toggle is disabled while the card is open.
-- **Modal:** phone or tablet ratio sets; always **centered** (both width and height from config — unlike card, phone modal is never full-bleed width). `bAllowDismiss` — tap the dim overlay to dismiss (unless purchase is processing).
-- **`BackgroundColor`:** visible as the rounded sheet shell behind the webview (drag handle on **card** only; modal is a centered dialog without the card swipe handle).
-- **`AndroidCheckoutBackdrop`:** rendered behind the dim overlay. Note: **Capture Viewport For Android Checkout Backdrop** returns **empty bytes on non-Android compiles** (Windows/macOS editor), so the in-editor preview shows no captured backdrop — verify the actual backdrop on an Android device.
-
-The **Active config** block in the preview controls panel shows which ratio fields are active, applied pixel size, flags, and shell color. Pick a device preset that matches the ratios you want to verify (e.g. **iPad Pro** + landscape toggle for tablet modal ratios; **iPhone** portrait uses `PhoneWidthRatioPortrait` × `PhoneHeightRatioPortrait`).
-
-**Dismiss in preview:** drag the sheet handle downward (card only), tap the dim overlay (modal when `bAllowDismiss`), or use the **Dismiss** button in the controls panel.
-
-**Expand card in preview:** drag the sheet handle upward on phone bottom-drawer cards to expand toward 90% screen height; release past halfway to snap expanded, or drag back down to collapse before dismissing. On [test.stashpreview.com](https://test.stashpreview.com/), **Expand** / **Collapse** call `stash_sdk.expand()` / `stash_sdk.collapse()` and resize the card the same way.
-
-**Scroll in preview:** click and drag inside the checkout webview to scroll (mobile-style; scrollbars stay hidden). Mouse wheel also works.
-
-| API | Editor preview behavior |
-|-----|-------------------------|
-| `OpenCard` / `OpenCardWithConfig` | Card layout from config + backdrop bytes |
-| `OpenModal` / `OpenModalWithConfig` | Centered modal layout from config; dim tap dismiss when `bAllowDismiss` |
-| `IsCardOpen` / `IsPurchaseProcessing` / `DismissCard` | Session state |
-| `OpenBrowser` | In-panel browser (default) or OS browser (setting) |
-| `CloseBrowser` | Closes in-panel browser on iOS presets; **no-op on Android presets** (Custom Tabs parity) |
-| `SetAndroidCheckoutBackdropBytes` / `Clear…` | Backdrop behind dim overlay (Android presets; iOS ignores it like the device) |
-| `SetLandscapeLockWhenCardClosed` | Preview device locks to landscape while no Stash UI is open; a `bForcePortrait` card rotates to portrait and back on dismiss |
-| Keep-alive APIs | Notification mock over the browser preview on Android presets |
-| Callbacks | Fired via injected `window.stash_sdk` JS bridge or **Simulate callbacks** buttons |
-
-**Force-portrait rotation (Android):** opening a `bForcePortrait` card while the preview device is landscape rotates the frame to portrait; without a backdrop set, a brief **white flash** is shown — the same flash real Android devices produce — with a tip pointing at **Capture Viewport For Android Checkout Backdrop**. The previous orientation is restored when the session ends. (In the editor the capture node returns empty bytes on non-Android compiles, so the tip demonstrates the workflow rather than producing a live backdrop in-editor — the backdrop itself is only generated in an Android build.)
-
-**Mobile rendering & user-agent:** the checkout webview is driven with a **per-device mobile user-agent** (iOS Safari for iPhone/iPad presets, Android Chrome for Pixel/Galaxy — tablets drop the `Mobile` token) plus `sec-ch-ua-mobile` / `sec-ch-ua-platform` client hints, injected via a CEF request context. `navigator.userAgent` / `platform` / `vendor` / `maxTouchPoints` are also spoofed in-page for client-side platform checks. Switching device presets reloads the page so it re-fetches with the new platform identity. Combined with the mobile viewport and device-width sizing, the checkout renders its true iOS/Android layout and platform branding without a connected device.
-
-**CEF ceiling (important):** the preview runs on Chromium (CEF), **not** the phone's own webview (WebKit on iOS, Android System WebView). Responsive layout, sizing, safe areas, and UA-based branding match a real phone, but engine-exclusive features cannot be reproduced in-editor — most notably the **Apple Pay sheet** (needs WebKit's `window.ApplePaySession`) and pixel-exact Safari text rasterization. Verify those on a device. **Client-hints caveat (iOS presets):** because the preview is Chromium, it still sends `sec-ch-ua*` client hints for iOS presets (and the primary `sec-ch-ua` brand list advertises desktop Chromium) even though real Safari/WebKit never emits client hints — a checkout page that keys off client hints will see them in-editor but not on a real iOS device, so verify any client-hint-dependent branching on device.
-
-**Not simulated:** real payments, native Apple Pay / Google Pay sheets, Chrome Custom Tabs / Safari toolbar chrome, presentation animations, typing on the keyboard mock (text entry still uses your physical keyboard). Safe-area and keyboard-height values come from public device specs. Device builds are unchanged (`StashEditor` is editor-only).
-
-## Quick Start
-
-1. Add the Stash plugin (see above).
-2. Enable **Edit → Plugins → Installed → Mobile → Stash** and restart the editor.
-3. Call Stash Blueprint functions from the **Stash** category (e.g. **Open Card**, **Open Modal**, **Open Browser**).
-4. **To react to payment success, dismiss, or other callbacks in Blueprint:** use **Get Stash Subsystem** (Stash category), then **Assign** or **Add** the event you need (e.g. **Add On Payment Success**, **Add On Dialog Dismissed**) on the returned subsystem. The static Stash nodes do not expose bindable delegates; the subsystem does.
-
-### Folder structure
-
-- **Plugins/Stash/** – Plugin root: `Source/Stash` (module), `ThirdParty` (StashNative AAR + XCFramework), `Resources`.
-- **Content/StashUnrealSample/** – Sample map (`Maps/Stash_SampleScene`) and demo UI (`Blueprints/WBP_StashUI`).
-- **StashUnrealSample/Android/** – Sample-only Android drawables (e.g. keep-alive notification icon); not copied when you use only the plugin in another project.
-- **StashBlueprint** – Blueprint function library: `OpenCard`, `OpenModal`, `OpenBrowser`, `CloseBrowser`, `SetAndroidCheckoutBackdropBytes`, `ClearAndroidCheckoutBackdrop`, `CaptureViewportForAndroidCheckoutBackdrop`, config structs, delegates.
-- **Key files:** `StashBlueprint.h`, iOS wrapper `StashNativeCardWrapper` (ObjC), Android `StashHelper.java`, ThirdParty StashNative binaries.
+The sample is a landscape-only game, so it also shows portrait checkout. It signs iOS builds with the Stash team; set your team under **Project Settings → Platforms → iOS** before packaging for your devices. The example keep-alive notification icon (`stash_icon`) ships in `StashUnrealSample/Android/res/drawable/` and is copied by the sample's own UPL, not by the plugin.
 
 ## Usage
 
-Stash Native presents Stash Pay and webshop links in three ways: **openCard** (drawer/card), **openModal** (centered modal), and **openBrowser** (system browser). Checkout URLs must be generated on your backend; see the [Stash Pay Integration Guide](https://docs.stash.gg/guides/stash-pay/integration).
+Generate checkout links on your backend ([integration guide](https://docs.stash.gg/guides/stash-pay/integration)), then open them with the **Stash** nodes in Blueprint or the matching static functions on `UStashBlueprint` in C++. Results arrive as events on the **Stash Subsystem**.
 
-**iOS note:** The first OpenCard/OpenModal call can be slow under the Xcode debugger (WKWebView); production builds are unaffected.
+### Checkout card
 
-**Android checkout backdrop (landscape → portrait):** The OS may still **animate** rotation when checkout forces portrait; stash-native shows your capture **behind the dim overlay** (not a frozen game swapchain). Prefer: **Capture Viewport For Android Checkout Backdrop** (JPEG, end-of-frame), assign bytes to **Android Checkout Backdrop** on your **Stash Card Config**, then **Open Card With Config** so backdrop and `openCard` run in one UI-thread step. Alternatively call **Set Android Checkout Backdrop Bytes** immediately before open (same thread order as Unity’s `WaitForEndOfFrame` → `setBackdropBytes` → `OpenCard`). Match Unity’s README: consider locking **screen orientation** while the card is open. Requires **StashNative-2.2.0+** AAR (`Stash_UPL_Android.xml` `gradleCopies`; 2.1.4+ also supports backdrop via `setBackdropBytes`).
-
----
-
-### OpenCard()
-
-Drawer-style card: slides up from the bottom on phones, centered on tablets. Use for Stash Pay checkout or channel selection.
-
-#### C++
+In Blueprint: **Get Stash Subsystem** → **Bind Event to On Payment Success** (and the other events you need), then **Open Card** with the URL.
 
 ```cpp
 #include "StashBlueprint.h"
+#include "StashSubsystem.h"
 
-// Default config
-UStashBlueprint::OpenCard(CheckoutURL);
-
-// Custom config
-FStashCardConfig Config = UStashBlueprint::MakeStashCardConfig(
-    false,   // bForcePortrait
-    0.68f,   // CardHeightRatioPortrait
-    0.7f,    // CardWidthRatioLandscape
-    0.9f,    // CardHeightRatioLandscape
-    0.6f, 0.8f, 0.8f, 0.65f,  // tablet ratios
-    FString() // BackgroundColor (HTML hex)
-);
-// Config.AndroidCheckoutBackdrop = captured JPEG bytes before OpenCardWithConfig
-UStashBlueprint::OpenCardWithConfig(CheckoutURL, Config);
-```
-
-#### Blueprint
-
-Use **Open Card** or **Open Card With Config** from the Stash category:
-
-![Card Blueprint Example](.github/blueprint_checkout.png)
-
----
-
-### OpenModal()
-
-Centered modal on all devices. Use for channel selection or alternative checkout style.
-
-#### C++
-
-```cpp
-UStashBlueprint::OpenModal(URL);
-
-// Or with config
-FStashModalConfig Config;
-Config.bAllowDismiss = true;
-// ... set phone/tablet ratios as needed
-UStashBlueprint::OpenModalWithConfig(URL, Config);
-```
-
-#### Blueprint
-
-Use **Open Modal** or **Open Modal With Config** from the Stash category:
-
-![Modal Blueprint Example](.github/blueprint_modal.png)
-
----
-
-### OpenBrowser() / CloseBrowser()
-
-Opens the URL in the platform browser (Chrome Custom Tabs on Android, SFSafariViewController on iOS). No in-app UI, no config, no callbacks. Use when you only need a simple browser view.
-
-- **CloseBrowser()** dismisses the Safari view on **iOS**; on **Android** it is a no-op (Chrome Custom Tabs cannot be closed by the app).
-
-```cpp
-UStashBlueprint::OpenBrowser(URL);
-// Optionally on iOS:
-UStashBlueprint::CloseBrowser();
-```
-
----
-
-### IsPurchaseProcessing()
-
-Returns whether a purchase is currently being processed. When true, the checkout UI cannot be dismissed by the user. Use this to avoid showing conflicting UI or allowing the user to leave the flow during payment.
-
-```cpp
-if (UStashBlueprint::IsPurchaseProcessing())
-{
-    // Show "Processing…" or disable back button
-}
-```
-
-In Blueprint: use **Is Purchase Processing** (Stash category).
-
----
-
-### SetLandscapeLockWhenCardClosed (iOS, landscape games)
-
-Stash Native card on phone is designed for portrait. If your game is **landscape-only** but you want the card overlay to rotate to portrait when opened, call this so the **game** stays landscape and only the **overlay** can go portrait.
-
-1. **Enable portrait in project:** **Edit → Project Settings → Platform → iOS** → **Supported Orientations** → enable **Portrait** (and **Upside Down** if desired).
-2. **Call once at startup (e.g. Begin Play):**  
-   - Blueprint: Stash → **Set Landscape Lock When Card Closed** → **true**.  
-   - C++: `UStashBlueprint::SetLandscapeLockWhenCardClosed(true);`
-
-**Platform:** iOS only. No effect on Android.
-
-> **Verify on iOS 16/17 devices.** iOS 16 deprecated the older per-view rotation APIs in favor of `setNeedsUpdateOfSupportedInterfaceOrientations` / `requestGeometryUpdate`. The wrapper now drives rotation through the modern iOS 16+ path, and stash-native's `forcePortrait` rotates the whole window scene (not just an overlay view). The "game stays landscape, only the overlay rotates" behavior and the rotate-back-on-dismiss path should be confirmed on physical iOS 16 and 17 devices before you rely on them in production.
-
----
-
-### Android keep-alive service (Android, Optional)
-
-On low-memory or Android Go-class devices, the Android OS may kill your app when the user leaves for **Chrome Custom Tabs** during checkout. Stash Native can run a short **foreground service** with a low-priority notification to prevent the game from suspending.
-
-- **Default:** keep-alive is **off**; enable explicitly if you need it.
-- **Manifest:** the Stash Native AAR merges the required service and permissions; you normally do not add them by hand.
-
-#### Blueprint
-
-1. Call **Set Android Keep Alive Enabled** (Stash category) with **true** — e.g. once at startup (**Begin Play**) or before opening checkout.
-2. Optionally: use **Make Stash Keep Alive Config** (Stash category — not the generic struct **Make** node), set **Notification Title**, **Notification Text**, and **Notification Icon Drawable Name** (e.g. “Payment in progress” / “Tap to return to the app” / `stash_icon`), then call **Set Android Keep Alive Config** with the returned struct.
-
-#### C++
-
-```cpp
-#include "StashBlueprint.h"
-
-UStashBlueprint::SetAndroidKeepAliveEnabled(true);
-FStashKeepAliveConfig KA;
-KA.NotificationTitle = TEXT("Payment in progress");
-KA.NotificationText = TEXT("Tap to return to the app");
-KA.NotificationIconDrawableName = TEXT("stash_icon"); // or leave empty for SDK default
-UStashBlueprint::SetAndroidKeepAliveConfig(KA);
-```
-
-#### Custom notification icon
-
-Add a white/alpha silhouette drawable under your game project, for example:
-
-`YourProject/Build/Android/res/drawable/stash_icon.png`
-
-(or `.xml` for a vector drawable). In Blueprint, set **Notification Icon Drawable Name** to the base name only — `stash_icon` (no `@drawable/`, no extension). Call **Set Android Keep Alive Enabled** → **true**, then **Set Android Keep Alive Config**, before **Open Browser** or other flows that leave the app.
-
-**This sample repo** also ships `stash_icon.png` under `StashUnrealSample/Android/res/drawable/` for the demo Blueprint; that folder is copied at build time via the game module UPL (`Source/StashUnreal5/StashUnreal5_UPL_Android.xml`), not the Stash plugin.
-
-Custom notification icons require **StashNative-2.2.0+** in `ThirdParty/Android/` (bundled with this plugin via `Stash_UPL_Android.xml`).
-
-**If you will never use keep-alive** (no **Set Android Keep Alive Enabled** set to true, no need for the foreground service), you can trim **`Plugins/Stash/Source/Stash/Stash_UPL_Android.xml`** so Gradle does not pull the keep-alive–related pins:
-
-1. **Remove the `androidx.core:core` dependency** — Delete the **`implementation 'androidx.core:core:1.13.1'`** line and the two-line comment directly above it (*“Stash Native 2.1+ keep-alive calls ServiceCompat…”*). Unreal’s default transitive **`androidx.core`** is then used; that is usually enough when keep-alive is never started.
-2. **Remove the Kotlin resolution block** — Delete the entire **`<insert>`** that contains **`configurations.all { resolutionStrategy.eachDependency { ... } }`**, plus the **XML comment** immediately above it (*“androidx.core:1.13.x pulls kotlin-stdlib…”*). That block fixes **Kotlin duplicate-class** errors that show up **because** Core 1.13.x was added; if you drop the Core pin, you typically drop this too.
-
----
-
-### Android build integration (`Stash_UPL_Android.xml`)
-
-When you **Package Project** for Android, Unreal runs plugin UPL scripts. The Stash plugin’s **`Plugins/Stash/Source/Stash/Stash_UPL_Android.xml`** changes the generated Gradle project under **`Intermediate/Android/…/gradle/`** (not your C++ `Source/` tree). Integrators auditing builds or merging custom Gradle snippets should know what it does.
-
-#### AndroidX Java source rewrite (runs on every package)
-
-In **`baseBuildGradleAdditions`**, the plugin registers a Gradle **`beforeEvaluate`** hook that:
-
-1. Walks **every `.java` file** under the generated Android Gradle **`rootProject`** directory.
-2. For each file, if the text contains a legacy **Android Support Library** import or type name, replaces it in place with the matching **AndroidX** string (e.g. `android.support.v4.app.ActivityCompat` → `androidx.core.app.ActivityCompat`).
-3. Prints a line per change, e.g. `Updating android.support… to androidx… in file …` in the package log.
-
-This is **intentional**: UE’s copied `GameActivity.java` and some engine/plugin Java still reference old `android.support.*` symbols while Stash Native and its dependencies expect **AndroidX** (`android.useAndroidX=true` / `android.enableJetifier=true` are also set in **`gradleProperties`**). The rewrite happens on the **generated** tree under `Intermediate/`; a clean package regenerates those files from UE templates.
-
-**Implications:**
-
-- You may see many `Updating … in file …` lines during Android packaging — that is normal.
-- If **your project** adds custom `.java` under the Android Gradle tree (unusual in pure UE games) and those files still contain the mapped legacy strings, they will be rewritten too.
-- The mapping is a fixed list in the UPL (Support annotations, `NotificationCompat`, `ActivityCompat`, `ContextCompat`, lifecycle arch classes, etc.) — not a full Jetifier pass.
-
-#### Gradle dependencies and pins (`buildGradleAdditions`)
-
-The plugin adds only the Maven dependencies the **Stash Native** 2.3.0 AAR actually references (verified by scanning the AAR), plus the keep-alive Core pin:
-
-| Dependency | Purpose |
-|------------|---------|
-| `StashNative` AAR (`flatDir` / `libs/`) | Pre-built stash-native Android SDK |
-| `androidx.annotation:annotation` | AndroidX annotations |
-| `androidx.core:core:1.13.1` | Recent AndroidX Core for keep-alive foreground service / `NotificationCompat` (see **Android keep-alive** above; optional if you never enable keep-alive) |
-| `androidx.browser:browser`, `androidx.webkit:webkit` | Required by stash-native (Chrome Custom Tabs / checkout WebView) |
-| Kotlin `1.8.22` resolution | Avoids duplicate Kotlin stdlib classes when Core 1.13.x is pinned |
-
-The previous `okhttp` (3.12.x), `guava`, Google Play `review`, and `androidx.work:work-runtime` pins have been **removed** — a scan of the shipped 2.3.0 AAR finds zero references to any of them (and okhttp 3.12.x is EOL). See **Android keep-alive service** for which remaining lines you can remove if you never enable keep-alive.
-
-#### Manifest permissions & privacy review (`androidManifestUpdates`)
-
-The plugin UPL no longer adds or rewrites any Android manifest **permissions** — the previous `AD_ID` add and the `WRITE_EXTERNAL_STORAGE` / `READ_EXTERNAL_STORAGE` edits have been **removed** (none related to Stash Pay checkout; they were template leftovers that forced unnecessary Play **Data safety** declarations onto integrators). The only manifest edit the UPL still performs is a UE4 / ≤5.2 compatibility patch that sets `android:exported="true"` on the legacy `com.epicgames.ue4.SplashActivity` (a no-op on the UE5 engines this plugin targets).
-
-The permissions your APK actually needs come from the base UE manifest and the **StashNative** AAR merge:
-
-**Expect (merged, not added by this UPL):**
-
-- **`INTERNET`** — required for Stash checkout / webshop URLs (typically from UE base manifest and/or **StashNative** AAR merge). Verify the merged manifest in `Intermediate/Android/…` or the built APK.
-- **Foreground service / notification permissions** — if you enable **Android keep-alive**, the **StashNative** AAR merges service entries and related permissions; audit the merged manifest when keep-alive is on.
-
-To change permissions, edit **`androidManifestUpdates`** in **`Stash_UPL_Android.xml`** (or override via your own game UPL — test merged output carefully).
-
-#### Third-party libraries & ProGuard (`buildGradleAdditions` / `proguardAdditions`)
-
-**Gradle `implementation` lines** added by the plugin (in addition to the **StashNative** AAR):
-
-| Artifact | Version (pinned in UPL) | Typical use |
-|----------|-------------------------|-------------|
-| `androidx.annotation:annotation` | 1.0.0 | AndroidX annotations |
-| `androidx.core:core` | 1.13.1 | Recent AndroidX Core for keep-alive foreground service / `NotificationCompat` (optional — see keep-alive section) |
-| `androidx.browser:browser` | 1.7.0 | Chrome Custom Tabs (in-app browser flows); required by stash-native |
-| `androidx.webkit:webkit` | 1.5.0 | WebView / checkout web content; required by stash-native |
-
-The `okhttp` (×2), `com.google.android.play:review`, `com.google.guava:guava`, and `androidx.work:work-runtime` pins were **removed** — verified absent from the 2.3.0 AAR.
-
-**ProGuard / R8** rules appended by the plugin:
-
-| Rule | Keeps |
-|------|--------|
-| `com.Plugins.**` | Stash UE JNI bridge (`StashHelper`, `StashInit`) |
-| `com.stash.**` | Stash Native SDK classes — full keep, **required by** `StashHelper.java`'s purchase-processing reflection into private SDK fields (only narrow it if that reflection is removed) |
-| `androidx.browser.**`, `androidx.webkit.**`, `androidx.core.app.**` | Only the AndroidX packages the SDK touches (narrowed from a blanket `androidx.**` keep to save APK size under R8) |
-
-The dead `com.facebook.**` keep was **removed** (zero Facebook classes exist in the AAR). The UPL no longer overrides the host app's `minifyEnabled`; the keep rules above still apply if you enable minification in your project.
-
-#### Other UPL hooks (short)
-
-| Hook | Effect |
-|------|--------|
-| **`prebuildCopies`** | Copies `StashHelper.java` / `StashInit.java` into the Gradle tree |
-| **`gradleCopies`** | Copies `ThirdParty/Android/StashNative-2.3.0.aar` → `libs/StashNative.aar` |
-| **`proguardAdditions`** | Keeps `com.Plugins.**`, `com.stash.**`, and the narrowed `androidx.browser/webkit/core.app` packages (see **Third-party libraries & ProGuard** above) |
-| **`gameActivityOnStartAdditions`** | **UE4 / ≤5.2 compat only.** Detects the legacy `registerReceiver(ACTION_RUN)` line and, only if present, patches it with `RECEIVER_EXPORTED` (Android 14+). On UE 5.3+ the target line is absent (the template already exports the receiver), so this **no-ops** and logs that it was skipped. |
-| **`androidManifestUpdates`** | No permission edits (removed). Only a **UE4 / ≤5.2 compat** patch that sets `android:exported="true"` on `com.epicgames.ue4.SplashActivity` — a no-op on the UE5 (`com.epicgames.unreal.*`) engines this plugin targets. |
-
-To inspect exact behavior, open **`Stash_UPL_Android.xml`** or enable **`STASH_UPL_VERBOSE`** during packaging (see **Debugging**).
-
----
-
-### Listening to callbacks
-
-Bind to events for payment success/failure, dismiss, opt-in, page loaded, network error, and external payment URLs.
-
-**Use one binding path only.** Each native Stash event is delivered to **`UStashSubsystem`** (recommended) and to legacy static delegates on **`UStashBlueprint`**. If you bind both, your handler runs **twice**.
-
-> **Blueprint:** Use **Get Stash Subsystem** only. The static Stash function library has no bindable events.
-
-> **C++ (recommended):** Use **`UStashBlueprint::GetStashSubsystem(WorldContext)`** and bind to **`UStashSubsystem`** delegates (same events as Blueprint).
-
-> **C++ (legacy):** Static **`UStashBlueprint::OnPaymentSuccess`** (etc.) still work for older integrations. Do not also bind the subsystem.
-
-#### Blueprint
-
-1. Call **Get Stash Subsystem** (under Stash), passing **Self** or your world context. You get the Stash Subsystem object.
-2. On that object, use **Assign** or **Add** for the event you want (e.g. **Add On Payment Success**, **Add On Dialog Dismissed**).
-3. Choose the Blueprint function or event to run when the callback fires.
-
-Example: in Level Blueprint or an Actor, from **Begin Play** → **Get Stash Subsystem** (Self) → **Assign On Payment Success** / **Add On Payment Success** → choose your event.
-
-#### C++ (recommended)
-
-```cpp
 if (UStashSubsystem* Stash = UStashBlueprint::GetStashSubsystem(this))
 {
-    Stash->OnPaymentSuccess.AddDynamic(this, &AYourClass::OnStashPaymentSuccess);
+	Stash->OnPaymentSuccess.AddDynamic(this, &AMyShop::HandlePaymentSuccess); // verify on your backend before granting
+	Stash->OnPaymentFailure.AddDynamic(this, &AMyShop::HandlePaymentFailure);
+	Stash->OnCardDismissed.AddDynamic(this, &AMyShop::HandleCardDismissed);
+	Stash->OnNetworkError.AddDynamic(this, &AMyShop::HandleNetworkError);
+}
+UStashBlueprint::OpenCard(CheckoutUrl);
+```
+
+- Each card ends with one event: On Payment Success, On Payment Failure, On Card Dismissed or On Network Error, or after a browser handoff On External Payment followed by On Browser Dismissed. See [Callbacks](https://stashgg.github.io/stash-native/usage/callbacks.html).
+- **Open Card** does nothing while a card or the scanner is open, or on iOS while Safari from **Open Browser** is open; **Is Currently Presented** tells you.
+- Landscape game? Use **Make Stash Card Config** with Orientation Preference **Portrait** and **Open Card With Config**. On Android, also pass a backdrop: **Capture Viewport For Android Checkout Backdrop** → set **Android Checkout Backdrop** on the config → **Open Card With Config**.
+
+### In-game browser
+
+```cpp
+UStashBlueprint::OpenBrowser(Url);
+
+// When your payment deep link arrives:
+UStashBlueprint::CloseBrowser();   // iOS: closes Safari, fires On Browser Dismissed
+UStashBlueprint::DismissBrowser(); // iOS only: closes Safari without an event
+```
+
+On Android, Chrome Custom Tabs from **Open Browser** can't be closed by the game; **Close Browser** only closes a browser that checkout opened over a card that stays open, without an event.
+
+### QR code linking
+
+Needs the Stash Code Link plugin.
+
+```cpp
+if (UStashBlueprint::IsScannerAvailable())
+{
+	UStashBlueprint::OpenScanner(); // On Qr Code Scanned, On Scanner Dismissed or On Scanner Error
 }
 ```
 
-#### C++ (legacy static delegates)
+### Good to know
 
-```cpp
-// Still supported; prefer GetStashSubsystem + subsystem delegates for new code.
-UStashBlueprint::OnPaymentSuccess.AddDynamic(this, &AYourClass::OnStashPaymentSuccess);
-```
+- **Events arrive on the game thread, in the order the SDK sent them.** They live on the Stash Subsystem (one per game instance); the Stash function library has no events.
+- **Checkout URLs and payloads are not logged.** `LogStash` prints their length only.
+- **The Android backdrop matters only for portrait checkout in a landscape game.** iOS keeps the game visible behind the card and ignores it.
+- **Unreal's Android `GameActivity` is `singleTask`.** A payment deep link delivered to it closes an open card, which then reports a dismissal. Receive deep links in a separate activity as described in [handling results](https://stashgg.github.io/stash-native/usage/browser.html#handling-results).
 
----
+## API
 
-## Full API Reference
+The Blueprint and C++ API mirrors the native SDK, so the native docs describe each call, option and event. Blueprint nodes are in the **Stash** category; in C++ they are static functions on `UStashBlueprint` (`StashBlueprint.h`) and events on `UStashSubsystem` (`StashSubsystem.h`).
 
-**Access:** Static Blueprint library `UStashBlueprint`.
+- **Checkout card**: **Open Card**, **Open Card With Config** with **Make Stash Card Config** (Orientation Preference, Preferred Content Width and Height, Maximum Content Height, Edge Margin, Allow Dismiss, Auto Close, Android Checkout Backdrop). See [opening the card](https://stashgg.github.io/stash-native/usage/checkout-card.html#open-the-card), [configuration](https://stashgg.github.io/stash-native/usage/checkout-card.html#configuration), [portrait checkout](https://stashgg.github.io/stash-native/usage/checkout-card.html#forcing-portrait-card) and the Android [backdrop](https://stashgg.github.io/stash-native/usage/checkout-card.html#portrait-backdrop-android) (**Capture Viewport For Android Checkout Backdrop**, **Set Android Checkout Backdrop Bytes**, **Clear Android Checkout Backdrop**).
+- **In-game browser**: **Open Browser**, **Open Browser With Config** (iOS orientation), **Close Browser**, **Dismiss Browser (iOS)**, and the Android keep-alive service (**Set Android Keep Alive Enabled**, **Set Android Keep Alive Config** with **Make Stash Keep Alive Config**). See [opening the browser](https://stashgg.github.io/stash-native/usage/browser.html#open-the-browser), [handling results](https://stashgg.github.io/stash-native/usage/browser.html#handling-results) and [keep-alive](https://stashgg.github.io/stash-native/usage/browser.html#keep-alive-service-android).
+- **QR code linking**: **Open Scanner**, **Open Scanner With Config** with **Make Stash Scanner Config**, and **Is Scanner Available**. See [opening the scanner](https://stashgg.github.io/stash-native/usage/codelink.html#open-the-scanner), [configuration](https://stashgg.github.io/stash-native/usage/codelink.html#configuration) and [errors](https://stashgg.github.io/stash-native/usage/codelink.html#errors).
+- **Events** on the Stash Subsystem: On Payment Success (Order), On Payment Failure, On Card Dismissed, On Page Loaded, On Network Error, On External Payment (URL), On Browser Dismissed, On Qr Code Scanned (Content), On Scanner Dismissed, On Scanner Error (Error, Message). See [Callbacks](https://stashgg.github.io/stash-native/usage/callbacks.html#order-of-events).
+- **State and control**: **Is Currently Presented**, **Is Purchase Processing**, **Dismiss**, **Reset Presentation State**, **Get Stash SDK Version**, **Set Inspectable Web Views Enabled**. See [checking state](https://stashgg.github.io/stash-native/usage/checkout-card.html#checking-state) and [WebView debugging](https://stashgg.github.io/stash-native/usage/checkout-card.html#webview-debugging).
 
-### Methods
+Every node and member has a tooltip from the comments in those headers.
 
-| Method | Description |
-|--------|-------------|
-| `OpenCard(URL)` | Opens card with default config |
-| `OpenCardWithConfig(URL, Config)` | Opens card with custom config |
-| `OpenModal(URL)` | Opens modal with default config |
-| `OpenModalWithConfig(URL, Config)` | Opens modal with custom config |
-| `OpenBrowser(URL)` | Opens URL in system browser |
-| `CloseBrowser()` | Dismisses browser (iOS only; no-op on Android) |
-| `IsCardOpen()` | Returns true if card or modal is displayed |
-| `IsPurchaseProcessing()` | Returns true if a purchase is currently being processed (checkout cannot be dismissed) |
-| `DismissCard()` | Dismisses card/modal |
-| `SetLandscapeLockWhenCardClosed(bEnable)` | (iOS) Lock game to landscape when card closed |
-| `MakeStashKeepAliveConfig(Title, Text, IconDrawableName)` | (Android) Builds `FStashKeepAliveConfig` for keep-alive notification |
-| `SetAndroidKeepAliveEnabled(bEnabled)` | (Android) Enable foreground keep-alive service during browser flows |
-| `SetAndroidKeepAliveConfig(Config)` | (Android) Notification title, text, and optional icon drawable name for keep-alive (`FStashKeepAliveConfig`) |
-| `GetStashSubsystem(WorldContextObject)` | Returns the Stash Subsystem so you can bind to On Payment Success, On Dialog Dismissed, etc. in Blueprint |
-| `MakeStashCardConfig(...)` | Builds `FStashCardConfig` for OpenCardWithConfig |
-| `MakeStashModalConfig(...)` | Builds `FStashModalConfig` for OpenModalWithConfig |
-| `SetAndroidCheckoutBackdropBytes(ImageBytes)` | (Android) Sets PNG/JPEG bytes shown behind the dim overlay during force-portrait checkout; call before Open Card. No-op on iOS/other |
-| `ClearAndroidCheckoutBackdrop()` | (Android) Clears a backdrop set via Set Android Checkout Backdrop Bytes |
-| `CaptureViewportForAndroidCheckoutBackdrop(WorldContext, OutImageBytes)` (Latent) | (Android) Latent node — captures the viewport end-of-frame to JPEG bytes on the **Completed** exec pin (preferred in Widget Blueprints) |
-| `CaptureViewportForAndroidCheckoutBackdrop(WorldContext, OnComplete)` (Delegate) | (Android) Delegate variant — returns JPEG bytes via `OnComplete` (empty array on failure or on non-Android builds) |
+## Unreal Editor preview
 
-### Callback events (`UStashSubsystem` — recommended)
+The Stash plugin includes an editor preview, so you can try checkout flows during Play In Editor on macOS and Windows without a device. It needs the engine's **Web Browser** plugin (**Edit → Plugins → Web Browser**); the plugin itself does not, and device builds are unaffected.
 
-Bind via **Get Stash Subsystem** in Blueprint or **`UStashBlueprint::GetStashSubsystem`** in C++.
+Open **Window → Stash Preview**. While it is enabled (**Project Settings → Plugins → Stash**), **Open Card**, **Open Browser** and **Open Scanner** during Play In Editor show in the panel instead of logging a warning:
 
-| Event | Description |
-|-------|-------------|
-| `OnPaymentSuccess` | Payment completed successfully |
-| `OnPaymentFailure` | Payment failed |
-| `OnDialogDismissed` | User dismissed the dialog |
-| `OnOptInResponse(OptInType)` | Opt-in / channel selection response |
-| `OnPageLoaded(LoadTimeMs)` | Page finished loading |
-| `OnNetworkError` | Network error during load |
-| `OnExternalPayment(URL)` | Checkout opened an external URL (e.g. Google Pay, Klarna, crypto); payment may complete in browser or another app; user returns via deep link |
-| `OnPurchaseProcessing` | A purchase started processing; the checkout UI cannot be dismissed while processing |
-| `OnProcessingCompleted` | Purchase processing finished (paired with `OnPurchaseProcessing`) |
-
-### Legacy static delegates (`UStashBlueprint` — C++ only)
-
-Same event names as static members on `UStashBlueprint` (`OnPaymentSuccess`, etc.). Supported for backward compatibility; **do not bind both** subsystem and static delegates.
-
-### Config types
-
-**FStashCardConfig** (card): `bForcePortrait`, `CardHeightRatioPortrait`, `CardWidthRatioLandscape`, `CardHeightRatioLandscape`, `TabletWidthRatioPortrait`, `TabletHeightRatioPortrait`, `TabletWidthRatioLandscape`, `TabletHeightRatioLandscape`, **`BackgroundColor`** (optional HTML hex, e.g. `#RRGGBB`; leave empty for SDK default—see [stash-native](https://github.com/stashgg/stash-native/blob/main/README.md)), **`AndroidCheckoutBackdrop`** (Android, optional JPEG/PNG bytes for force-portrait checkout backdrop; empty array is ignored).
-
-**FStashModalConfig** (modal): `bAllowDismiss`, `PhoneWidthRatioPortrait`, `PhoneHeightRatioPortrait`, `PhoneWidthRatioLandscape`, `PhoneHeightRatioLandscape`, `TabletWidthRatioPortrait`, `TabletHeightRatioPortrait`, `TabletWidthRatioLandscape`, `TabletHeightRatioLandscape`, **`BackgroundColor`** (optional hex; empty = default).
-
-**FStashKeepAliveConfig** (Android): `NotificationTitle`, `NotificationText`, `NotificationIconDrawableName` (drawable base name in the game APK; empty = SDK default) for the keep-alive notification.
-
----
-
-## Blueprint usage
-
-Use the **Stash** category nodes for Open Card, Open Modal, Open Browser, configs, and landscape lock. The two screenshots above show card and modal flows. For callbacks, use **Get Stash Subsystem** and bind to its events (see **Listening to callbacks** above)—no C++ bridge required.
-
----
+- **Devices.** iPhone, iPad, Pixel, Galaxy and custom presets with their safe areas, cutouts, keyboard heights and a mobile user agent, so the checkout page renders its phone layout. Android presets add the back gesture and the keep-alive notification.
+- **Checkout card.** Sized from your card config, with the injected `window.stash_sdk` bridge, so the test page's buttons fire the same events as on a device. Simulate buttons cover success, failure, dismissal, locking and network errors.
+- **Scanner.** A stand-in card with a payload field instead of the camera.
+- **Not simulated.** Real payments, Apple Pay and Google Pay sheets, and the device web engines: the preview runs Chromium, so verify WebKit-only behavior on an iPhone.
 
 ## Debugging
 
-The Stash plugin exposes two **independent** debug controls. They affect different stages of development and use different switches.
+- **Runtime logs** use the `LogStash` category. `Log LogStash Verbose` in the console (or `-LogCmds="LogStash Verbose"` on launch) adds per-call JNI traces on Android. On a device: `adb logcat | grep -iE 'LogStash|StashHelper'`.
+- **Packaging logs**: set `STASH_UPL_VERBOSE=1` in the shell that packages (or launches the editor) to trace each UPL step and dump its variables.
 
-| Control | When | Switch | What you get |
-|---------|------|--------|----------------|
-| **`LogStash` verbosity** | **Runtime** (editor PIE, device, logcat) | Unreal log category | JNI traces, init details, checkout flow messages |
-| **`STASH_UPL_VERBOSE`** | **Packaging** (Android/iOS cook & package) | Environment variable | UPL step trace + internal build variable dump |
+## Upgrading from 2.x
 
-### Runtime — `LogStash` (JNI and plugin logs)
+Blueprints saved with 2.x load with the renamed nodes and events through the CoreRedirects in `Plugins/Stash/Config/DefaultStash.ini`. Removed nodes stay as deprecated, so compiling a Blueprint points at each one.
 
-**Default (`Log`):** High-level lines only — e.g. `[Stash] Opening card on Android`, payment callbacks, warnings, and errors.
+**Removed**
 
-**Verbose:** Per-call JNI traces (`Stash -> Method CallJni…`), Android init success, and other low-level plugin detail. Init failures and null JNI objects still log as **Warning** / **Error** without verbose.
+- **Open Modal**, **Open Modal With Config** and **Make Stash Modal Config**. Stash Native 3 has no modal; the deprecated nodes open a checkout card. Replace them with **Open Card**; the card adapts to tablets and large screens.
+- **Set Landscape Lock When Card Closed**. Portrait checkout no longer rotates the game, so there is nothing to lock; the node does nothing.
+- **On Opt In Response**, **On Purchase Processing** and **On Processing Completed**. The checkout page handles channel selection itself; use **Is Purchase Processing** to check processing.
+- **Background Color** on the configs. The checkout themes itself through the `theme` URL parameter.
+- The static C++ delegates on `UStashBlueprint` (`UStashBlueprint::OnPaymentSuccess` and the others). Bind the same events on `UStashSubsystem`.
 
-**Enable verbose:**
+**Renamed**
 
-| Context | How |
-|---------|-----|
-| Editor console | `Log LogStash Verbose` (reset: `Log LogStash Log`) |
-| Launch argument | `-LogCmds="LogStash Verbose"` |
-| Persistent (debug builds) | `Config/DefaultEngine.ini` → `[Core.Log]` → `LogStash=Verbose` |
-| Android logcat | `adb logcat \| findstr /i "LogStash Stash"` (Windows) or `adb logcat \| grep -iE 'LogStash|Stash'` (macOS/Linux) |
+- **Is Card Open** is now **Is Currently Presented**, and **Dismiss Card** is now **Dismiss** (it also closes the scanner).
+- **On Dialog Dismissed** is now **On Card Dismissed**.
+- **Force Portrait** is now Orientation Preference **Portrait**.
 
-### Build-time — `STASH_UPL_VERBOSE` (UPL packaging logs)
+**Changed**
 
-Plugin UPL files (`Stash_UPL_Android.xml`, `Stash_UPL_iOS.xml`) can emit extra output during **Package Project**: a trace of each UPL XML step and a dump of internal variables (`PluginDir`, `BuildDir`, architecture, etc.). **Off by default** so package logs stay readable.
+- Card sizing uses points instead of screen ratios: Preferred Content Width, Preferred Content Height, Maximum Content Height and Edge Margin. Remove the old ratio pins from **Make Stash Card Config** nodes; the editor shows them as orphaned.
+- **On Payment Success** has an Order string. Refresh the events bound to it (right-click → **Refresh Nodes**).
+- **On Card Dismissed** no longer fires after a payment closed the card, a network error, or an external-payment handoff. Handle On Payment Success, On Payment Failure and On Network Error too.
+- Android: the plugin uses only the public SDK API (no more reflection into SDK internals or the blanket `-keep class com.stash.**` rule), and the forced Kotlin 1.8.22 version is gone.
+- iOS: portrait checkout runs in the SDK's own window. The plugin no longer swizzles the engine's rotation or root view controller.
 
-**Enable** in the same terminal session as your cook/package (launch the editor from that shell if you use **Package Project** in the UI):
+**Requirements**
 
-| Platform | Command |
-|----------|---------|
-| Windows (cmd) | `set STASH_UPL_VERBOSE=1` |
-| Windows (PowerShell) | `$env:STASH_UPL_VERBOSE = "1"` |
-| macOS / Linux | `export STASH_UPL_VERBOSE=1` |
-
-Unset the variable or close the terminal to return to quiet packaging logs. This does **not** affect in-game `LogStash` output.
-
----
+- iOS 15.0 is the minimum (was 13.0).
+- QR code linking is the separate Stash Code Link plugin.
+- The sample project targets Unreal Engine 5.8.
 
 ## Troubleshooting
 
-- **Get Stash Subsystem returns null:** Ensure you pass a valid world context (e.g. **Self** from Level Blueprint or an Actor in a running game). In the editor before Play-in-Editor there is no play world, so the subsystem is not available.
-- **Payment callback runs twice:** You bound both **Get Stash Subsystem** events and legacy **`UStashBlueprint::OnPaymentSuccess`** (or another static delegate). Use **one** path — subsystem only is recommended.
-- **Blueprint shows old nodes (Open Checkout, Set Force Web Based Checkout):** The plugin API is **Open Card**, **Open Card With Config**, **Open Browser**, **Close Browser**, **Is Card Open**, **Dismiss Card** (no Open Checkout, no Force Web Based). If you still see old names, do a **clean rebuild**: close the editor, delete the `Intermediate` and `Binaries` folders in your project root, then reopen the `.uproject`. The editor will recompile and Blueprint will show only the new Stash nodes.
-- **iOS – undefined symbol / Library not loaded:** Add WebKit and SafariServices if needed; ensure **StashNative.xcframework** is embedded (Embed & Sign) and present under `Plugins/Stash/Source/Stash/ThirdParty/iOS/`.
-- **Android – class not found / blank card:** Ensure **StashNative** AAR is in `ThirdParty/Android/` (this repo ships `StashNative-2.3.0.aar`; the filename must match `Stash_UPL_Android.xml` → `gradleCopies`). Add internet permission. ProGuard: keep `com.stash.**`.
-- **Android – checkout backdrop has no effect:** Use a Stash Native Android AAR that supports the checkout backdrop on `StashNativeCard` (this repo ships 2.3.0). Confirm call order: set bytes (or capture delegate) **before** Open Card. If you replace the AAR with another build, update the `gradleCopies` `copyFile` `src` path to that filename.
-- **Blueprint – "Only exactly matching structures" between Make Stash Card Config and Open Card With Config:** Usually a **stale graph** after the `FStashCardConfig` struct changed. **Close the editor**, rebuild the **Stash** plugin (or full project), reopen, then **delete** the **Make Stash Card Config** and **Open Card With Config** nodes and place them again from the **Stash** category (or use **Refresh All Nodes** on the Blueprint). Ensure you are not mixing a **User-defined struct** with the same display name as the plugin’s **Stash Card Config**; the shell color pin must be **String** (HTML hex like `#RRGGBB`), not Linear Color.
-- **Blueprint – Make Stash Keep Alive Config missing Notification Icon Drawable Name:** The C++ struct changed; the editor is still using old plugin bytecode. **Close the editor**, rebuild the **Stash** plugin, reopen, **delete** the old **Make Stash Keep Alive Config** node, and add a fresh one from the **Stash** category (right-click → Stash → **Make Stash Keep Alive Config**). Prefer that node over the generic struct **Make** pin on **Stash Keep Alive Config**.
-- **Android – `Assertion failed: Result` in `Stack.h`:** Stale **WBP_StashUI** (or your widget) bytecode still references a removed **Make Stash Card Config** pin (e.g. old **Use Android Checkout Backdrop**). Open the widget, **delete** the **Make Stash Card Config** node, place a new one, wire only **Android Checkout Backdrop** from capture → **Open Card With Config**, compile, save, then **recook** Android.
-- **Android – crash on Open Browser with keep-alive:** A `NoSuchMethodError` / `NoClassDefFoundError` from the keep-alive foreground service usually means the packaged **`androidx.core`** is too old. Note the shipped 2.3.0 AAR calls `startForeground` directly and uses `NotificationCompat` (it does **not** reference `ServiceCompat.startForeground` — that story described an older AAR), so the pin is a defensive "recent Core" measure rather than a hard `ServiceCompat` requirement. Keep `Stash_UPL_Android.xml`'s **`implementation 'androidx.core:core:1.13.1'`** (or newer) if you use keep-alive; see the **Android keep-alive service** section above.
-- **Android – Gradle `checkDebugDuplicateClasses` (Kotlin):** Duplicate classes in `kotlin-stdlib` vs `kotlin-stdlib-jdk7` / `kotlin-stdlib-jdk8` usually means mixed Kotlin versions. The plugin’s UPL should force **`org.jetbrains.kotlin` to 1.8.22**; if you still see this after merging other Gradle snippets, align or exclude conflicting Kotlin artifacts.
-- **Xcode: "ExternalBuildToolExecution failed" / "never received target ended message":** The real error is from UnrealBuildTool. Check `~/Library/Application Support/Epic/UnrealBuildTool/Log.txt`. Clear Xcode caches: delete `~/Library/Developer/Xcode/DerivedData`, then regenerate project files and reopen. Alternatively, build from Unreal Editor (open the `.uproject`) or from the command line with the engine's `Build.sh` instead of Xcode.
+- **Get Stash Subsystem returns null.** Pass a world context from a running game (Self in a Level Blueprint, Actor or widget). In the editor there is no game instance before Play In Editor.
+- **Blueprint shows old pins or "Only exactly matching structures" errors after upgrading.** Close the editor, delete `Binaries` and `Intermediate` in your project, reopen, and use **Refresh All Nodes** on the Blueprint.
+- **On Scanner Error with Scanner Unavailable.** Enable the Stash Code Link plugin and repackage.
+- **On Scanner Error with Missing Camera Usage Description (iOS).** Add `NSCameraUsageDescription` as shown under [iOS](#ios).
+- **Xcode reports "ExternalBuildToolExecution failed".** The real error is in `~/Library/Application Support/Epic/UnrealBuildTool/Log.txt`. Package from the editor or `RunUAT` instead, or delete `~/Library/Developer/Xcode/DerivedData` and regenerate the project files.
 
-For verbose runtime JNI logs or UPL packaging traces, see **Debugging** above.
+## Versioning and Support
 
----
+The plugin version equals the Stash Native version it embeds: 3.0.0 embeds Stash Native 3.0.0 (`VersionName` in both `.uplugin` files). See the [Stash Native changelog](https://github.com/stashgg/stash-native/blob/main/CHANGELOG.md) for what each version changes.
 
-## Rebuilding the project
-
-**Option A:** Open `StashUnreal5.uproject` in Unreal Editor; the editor will compile the plugin.
-
-**Option B:** Regenerate project files from the engine, then open the generated solution/workspace or the `.uproject`:
-
-**macOS:**
-
-```bash
-UE_ROOT="/path/to/UnrealEngine"
-"$UE_ROOT/Engine/Build/BatchFiles/Mac/GenerateProjectFiles.sh" -project="$(pwd)/StashUnreal5.uproject" -game
-```
-
-**Windows:**
-
-```bat
-"C:\Path\To\UnrealEngine\Engine\Build\BatchFiles\GenerateProjectFiles.bat" "C:\Path\To\stash-unreal-2\StashUnreal5.uproject" -game
-```
-
-**Clean rebuild:** Remove `Binaries`, `Intermediate`, `Saved/StagedBuilds`, then reopen the project.
-
----
-
-## Documentation
-
-- [Stash Documentation](https://docs.stash.gg)
-- [stash-native](https://github.com/stashgg/stash-native)
-
-## Versioning
-
-This plugin follows semantic versioning (major.minor.patch). Pair it with **Stash Native 2.2.x+** binaries in `ThirdParty` (this repo ships **2.3.0**) for **keep-alive notification icon** (`KeepAliveConfig.notificationIconResId`), **backgroundColor**, **onExternalPayment**, and **keep-alive** APIs. 
-**StashNative-2.1.4+** remains required for checkout backdrop (`setBackdropBytes`).
-**Stash Native 2.0+** uses **OpenCard**, **OpenModal**, **OpenBrowser**, and **CloseBrowser**; legacy **OpenCheckout** / **StashPay** naming is no longer used.
-
-## Support
-
-- Documentation: https://docs.stash.gg  
-- Email: developers@stash.gg
+- [Stash Native SDK docs](https://stashgg.github.io/stash-native/) and [Stash Documentation](https://docs.stash.gg)
+- Support: developers@stash.gg

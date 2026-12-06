@@ -315,6 +315,45 @@ public:
   }
 
 
+  /** Calls a static no-argument Java method that returns a String. Empty on failure or a null result. */
+  static FString CallJavaStringMethod(const ANSICHAR* ClassName, const ANSICHAR* MethodName)
+  {
+    if (!m_supportedPlatform)
+      return FString();
+
+    JNIEnv* Env = FAndroidApplication::GetJavaEnv();
+    Env->PushLocalFrame(8);
+    FString Result;
+    jclass Class = FAndroidApplication::FindJavaClass(ClassName);
+    jmethodID Method = Class ? FJavaWrapper::FindStaticMethod(Env, Class, MethodName, "()Ljava/lang/String;", false) : nullptr;
+    if (Method)
+    {
+      jstring Value = (jstring)Env->CallStaticObjectMethod(Class, Method);
+      if (Env->ExceptionCheck())
+      {
+        Env->ExceptionDescribe();
+        Env->ExceptionClear();
+      }
+      else if (Value)
+      {
+        // UTF-16, not modified UTF-8 (see FromJava in StashAndroidNativeCallbacks.cpp).
+        const jsize Length = Env->GetStringLength(Value);
+        if (const jchar* Chars = Env->GetStringChars(Value, nullptr))
+        {
+          Result = FString(Length, reinterpret_cast<const UTF16CHAR*>(Chars));
+          Env->ReleaseStringChars(Value, Chars);
+        }
+      }
+    }
+    else
+    {
+      UE_LOG(LogStash, Error, TEXT("Stash -> Err: method not found [%s][%s]"), *FString(ClassName), *FString(MethodName));
+    }
+    Env->PopLocalFrame(nullptr);
+    return Result;
+  }
+
+
   ///=============== Override Callback and Return JNI===========================
   //========== UserObjectClass ==============
 

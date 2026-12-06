@@ -1,4 +1,5 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview project settings (Stash Native 3.0.0)
 
 #pragma once
 
@@ -6,8 +7,10 @@
 #include "Engine/DeveloperSettings.h"
 #include "StashEditorSettings.generated.h"
 
-/** Mobile platform the preview device emulates (drives back button, Close Browser semantics, keep-alive, chrome styling). */
-/** Editor-only: not BlueprintType — exposing an Editor-module enum to game Blueprints breaks cook/load in packaged builds. */
+/**
+ * Mobile platform the preview device emulates (drives back button, Close Browser semantics, keep-alive, chrome styling).
+ * Editor-only: not BlueprintType, because an Editor-module enum in game Blueprints breaks cooking and packaged builds.
+ */
 UENUM()
 enum class EStashPreviewPlatform : uint8
 {
@@ -44,11 +47,14 @@ class STASHEDITOR_API UStashEditorSettings : public UDeveloperSettings
 public:
 	UStashEditorSettings();
 
-	/** When enabled, Open Card / Open Modal in the editor route to the Stash Preview panel instead of no-op. */
+	/** When enabled, Open Card, Open Browser and Open Scanner in the editor show in the Stash Preview panel instead of doing nothing. */
 	UPROPERTY(Config, EditAnywhere, Category = "Editor Preview")
 	bool bEnableEditorPreview = true;
 
-	/** When enabled, Open Browser shows inside the preview panel (Close Browser works). When disabled, opens the OS browser (Unity parity). */
+	/**
+	 * When enabled, Open Browser and checkout's external browser show inside the preview panel, where closing
+	 * them fires On Browser Dismissed. When disabled, they open in the OS browser and no On Browser Dismissed follows.
+	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Editor Preview")
 	bool bOpenBrowserInPreviewPanel = true;
 

@@ -1,0 +1,32 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "3.0.0",
+	"FriendlyName": "Stash Code Link",
+	"Description": "Optional QR code linking for the Stash plugin: adds the Stash Native CodeLink module, which lets Open Scanner scan Stash webshop QR codes. Adds the camera permission on Android; set a camera usage description on iOS.",
+	"Category": "Mobile",
+	"CreatedBy": "Stash Interactive Inc.",
+	"CreatedByURL": "https://stash.gg",
+	"DocsURL": "https://github.com/stashgg/stash-unreal",
+	"MarketplaceURL": "",
+	"SupportURL": "https://github.com/stashgg/stash-unreal/issues",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"EnabledByDefault": false,
+	"RequiresBuildPlatform": true,
+	"Modules": [
+		{
+			"Name": "StashCodeLink",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"PlatformAllowList": [ "IOS", "Android" ]
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "Stash",
+			"Enabled": true
+		}
+	]
+}

@@ -1,18 +1,17 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Game Instance Subsystem for Blueprint-bindable delegates
+// Stash Unreal Engine SDK - Game Instance Subsystem with the Stash events (Stash Native 3.0.0)
 
 #pragma once
 
 #include <Subsystems/GameInstanceSubsystem.h>
 
-#include "StashBlueprint.h"
+#include "StashTypes.h"
+
 #include "StashSubsystem.generated.h"
 
 /**
- * Game Instance Subsystem that exposes Stash callbacks as BlueprintAssignable delegates.
- * This is the recommended callback surface for Blueprint and C++ (via GetStashSubsystem).
- *
- * In Blueprint: Get Stash Subsystem -> Assign / Add to the event you want.
+ * Carries the Stash events as Blueprint-assignable delegates. Get it with Get Stash Subsystem.
+ * Events arrive on the game thread, in the order Stash Native sent them.
  */
 UCLASS()
 class STASH_API UStashSubsystem : public UGameInstanceSubsystem
@@ -20,39 +19,60 @@ class STASH_API UStashSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
-	/** Called when a payment completes successfully. Bind in Blueprint via Add On Payment Success. */
+	/**
+	 * Payment succeeded. Order is the string the checkout page passed (plain text or JSON), or empty.
+	 * With auto close on, the card has already closed, so a new card can open from this event.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashPaymentSuccess OnPaymentSuccess;
 
-	/** Called when a payment fails. Bind in Blueprint via Add On Payment Failure. */
+	/** Payment failed. With auto close on, the card has already closed. */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashPaymentFailure OnPaymentFailure;
 
-	/** Called when the card or modal is dismissed. Bind in Blueprint via Add On Dialog Dismissed. */
+	/**
+	 * The checkout card was dismissed by the player, the page (window.close()), Dismiss, or the system.
+	 * Not fired after a payment closed the card, a network error, or a browser handoff: those end with their own events.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
-	FOnStashDialogDismissed OnDialogDismissed;
+	FOnStashCardDismissed OnCardDismissed;
 
-	/** Called when an opt-in response is received. Bind in Blueprint via Add On Opt In Response. */
-	UPROPERTY(BlueprintAssignable, Category = "Stash")
-	FOnStashOptInResponse OnOptInResponse;
-
-	/** Called when the card/modal page finishes loading. Bind in Blueprint via Add On Page Loaded. */
+	/** The checkout page finished loading. Argument: load time in milliseconds. */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashPageLoaded OnPageLoaded;
 
-	/** Called when a network error occurs. Bind in Blueprint via Add On Network Error. */
+	/** Checkout ended because of a network error. The card is already dismissed; On Card Dismissed does not fire. */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashNetworkError OnNetworkError;
 
-	/** Called when checkout requests an external payment URL. Bind in Blueprint via Add On External Payment. */
+	/**
+	 * Checkout sent the payment to the browser (for example Klarna or Cash App). Informational: do not open another card here.
+	 * By default the card closes without On Card Dismissed and the flow ends with On Browser Dismissed. When the page asks to
+	 * keep the card open, the browser opens over it, no browser event follows, and the card ends with its own events.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashExternalPayment OnExternalPayment;
 
-	/** Called when checkout enters purchase processing (dialog cannot be dismissed). Bind via Add On Purchase Processing. */
+	/**
+	 * The browser closed (or could not open) after Open Browser or an external payment that closed the card.
+	 * Not fired for a browser over a card that stays open, after Dismiss Browser, or after Reset Presentation State.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
-	FOnStashPurchaseProcessing OnPurchaseProcessing;
+	FOnStashBrowserDismissed OnBrowserDismissed;
 
-	/** Called when purchase processing completes without a success/failure result. Bind via Add On Processing Completed. */
+	/** The scanner read a QR code. Fired once with the unmodified payload, after the scanner has closed. */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
-	FOnStashProcessingCompleted OnProcessingCompleted;
+	FOnStashQrCodeScanned OnQrCodeScanned;
+
+	/** The scanner closed without a result. */
+	UPROPERTY(BlueprintAssignable, Category = "Stash")
+	FOnStashScannerDismissed OnScannerDismissed;
+
+	/**
+	 * The scanner cannot use the camera. Message is the iOS error description, or on Android the error name
+	 * (for example CAMERA_PERMISSION_DENIED). Except for ScannerUnavailable, the scanner stays open so the player
+	 * can close it or grant access in Settings.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Stash")
+	FOnStashScannerError OnScannerError;
 };
