@@ -42,13 +42,12 @@ jobs:
 
       - name: Collect first-party plugin sources
         run: |
-          # Vendored SDK headers (ThirdParty/) and Objective-C++ wrappers are
-          # excluded: the former is not our code, the latter needs -xobjective-c++
-          # plus the iOS SDK.
-          find Plugins/Stash/Source \
+          # Vendored SDK headers (ThirdParty/) are excluded: not our code. The
+          # Objective-C++ bridge (.mm) is not collected: it needs
+          # -xobjective-c++ plus the iOS SDK.
+          find Plugins/Stash/Source Plugins/StashCodeLink/Source \
             \( -name '*.cpp' -o -name '*.h' \) \
             -not -path '*/ThirdParty/*' \
-            -not -path '*ObjC*' \
             | sort > sources.txt
           echo "Linting $(wc -l < sources.txt | tr -d " ") files:"
           cat sources.txt

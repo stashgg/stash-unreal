@@ -1,9 +1,10 @@
 // Copyright Stash. All Rights Reserved.
-// Parses stash-unreal-preview:// callback URLs from CEF (host-as-path and path forms).
+// Stash Unreal Engine SDK - Editor preview callback URLs from CEF, host-as-path and path forms (Stash Native 3.0.0)
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "StashPreviewJsBridge.h"
 
 namespace StashPreviewCallbackUrl
@@ -18,15 +19,26 @@ namespace StashPreviewCallbackUrl
 		return Url;
 	}
 
-	inline FString BuildDedupKey(const FString& Path, const FString& Query)
-	{
-		return Path + TEXT("\x1f") + Query;
-	}
-
-	/** Passive callbacks arrive via console.log only, never navigation — the webview must not be reloaded for them. */
+	/** Passive callbacks arrive via console.log only, never navigation; the webview must not be reloaded for them. */
 	inline bool IsPassiveCallbackPath(const FString& Path)
 	{
 		return Path == TEXT("keyboardShow") || Path == TEXT("keyboardHide");
+	}
+
+	/** URL-decoded value of Key in a query string, or empty. */
+	inline FString GetQueryParam(const FString& Query, const TCHAR* Key)
+	{
+		TArray<FString> Pairs;
+		Query.ParseIntoArray(Pairs, TEXT("&"));
+		const FString Prefix = FString(Key) + TEXT("=");
+		for (const FString& Pair : Pairs)
+		{
+			if (Pair.StartsWith(Prefix, ESearchCase::CaseSensitive))
+			{
+				return FGenericPlatformHttp::UrlDecode(Pair.Mid(Prefix.Len()));
+			}
+		}
+		return FString();
 	}
 
 	inline bool ParsePreviewCallbackUrl(const FString& Url, FString& OutPath, FString& OutQuery)

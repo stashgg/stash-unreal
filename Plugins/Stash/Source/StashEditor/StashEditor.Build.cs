@@ -1,6 +1,6 @@
 // Copyright Stash. All Rights Reserved.
-// Editor-only module: Blueprint graph UX for Stash (e.g. slider pins on modal config ratios).
-// Keeps UnrealEd / GraphEditor dependencies out of the runtime Stash module.
+// Stash Unreal Engine SDK - Editor module build rules (Stash Native 3.0.0)
+// Editor-only module: the Stash Preview tab. Keeps UnrealEd and WebBrowser out of the runtime Stash module.
 
 using System.IO;
 using UnrealBuildTool;
@@ -19,9 +19,6 @@ public class StashEditor : ModuleRules
 			"InputCore",
 			"Stash",
 			"UnrealEd",
-			"BlueprintGraph",
-			"GraphEditor",
-			"Kismet",
 			"Slate",
 			"SlateCore",
 			"ToolMenus",
@@ -29,6 +26,7 @@ public class StashEditor : ModuleRules
 			"DeveloperSettings",
 			"ImageWrapper",
 			"HTTP",
+			"Projects",
 		});
 
 		// Editor preview uses CEF via the engine WebBrowser module when present.

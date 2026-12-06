@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "2.3.0",
+	"VersionName": "3.0.0",
 	"FriendlyName": "Stash",
-	"Description": "The Stash package makes it simple to add Stash in-app purchases (IAPs) and webshops to your game or app. It delivers seamless, native-like payment flows and selection dialogs, which appear as system dialogs on Android and iOS through lightweight embedded webviews, while providing direct callbacks to your application.",
+	"Description": "Stash Native for Unreal Engine: Stash Pay checkout, webshop account linking and the system browser on iOS and Android, through native cards with direct callbacks to your game. Add the optional StashCodeLink plugin for QR code linking.",
 	"Category": "Mobile",
 	"CreatedBy": "Stash Interactive Inc.",
 	"CreatedByURL": "https://stash.gg",
@@ -32,7 +32,9 @@
 			"Name": "WebBrowser",
 			"Enabled": true,
 			"Optional": true,
-			"TargetAllowList": [ "Editor" ]
+			"TargetAllowList": [
+				"Editor"
+			]
 		}
 	]
 }

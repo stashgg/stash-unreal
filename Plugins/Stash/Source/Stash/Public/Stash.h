@@ -11,7 +11,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogStash, Log, All);
 /**
  * Stash Module
  *
- * Main module for the Stash Native integration plugin (card, modal, browser).
+ * Main module for the Stash Native integration (checkout card, browser, QR scanner).
  * Handles platform initialization and provides support checking.
  */
 class FStashModule : public IModuleInterface

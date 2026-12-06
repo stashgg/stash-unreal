@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.7",
+	"EngineAssociation": "5.8",
 	"Category": "",
 	"Description": "Stash Pay Checkout Demo - A simple Unreal Engine project demonstrating Stash Pay native checkout integration on iOS and Android.",
 	"Modules": [
@@ -13,6 +13,10 @@
 	"Plugins": [
 		{
 			"Name": "Stash",
+			"Enabled": true
+		},
+		{
+			"Name": "StashCodeLink",
 			"Enabled": true
 		},
 		{

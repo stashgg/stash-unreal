@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// JavaScript injected into the CEF preview webview to emulate window.stash_sdk.
+// Stash Unreal Engine SDK - Editor preview page scripts and the window.stash_sdk shim (Stash Native 3.0.0)
 
 #pragma once
 
@@ -72,7 +72,8 @@ namespace StashPreviewJsBridge
 			*UserAgentDataBlock);
 	}
 
-	inline FString GetInjectionScript()
+	/** Mobile viewport, drag-to-scroll and soft-keyboard tracking. Runs in every preview page (card and browser). */
+	inline FString GetPageHelperScript()
 	{
 		// Split into adjacent literals: MSVC caps a single string literal at ~16 KB (C2026).
 		return TEXT(R"JS(
@@ -260,55 +261,122 @@ namespace StashPreviewJsBridge
   applyDragToScroll();
   applyKeyboardFocusTracking();
 
-  function ensureStashSdkBridge() {
-    window.stash_sdk = window.stash_sdk || {};
-    function notify(path, query) {
-      try {
-        var q = query ? ('?' + query) : '';
-        console.log('__STASH_PREVIEW__:' + path + q);
-        window.location.href = 'stash-unreal-preview:///' + path + q;
-      } catch (e) {}
-    }
-    window.stash_sdk.onPaymentSuccess = function(data) {
-      notify('paymentSuccess');
-    };
-    window.stash_sdk.onPaymentFailure = function(data) {
-      notify('paymentFailure');
-    };
-    window.stash_sdk.onPurchaseProcessing = function(data) {
-      notify('purchaseProcessing');
-    };
-    window.stash_sdk.onProcessingCompleted = function(data) {
-      notify('processingCompleted');
-    };
-    window.stash_sdk.setPaymentChannel = function(optinType) {
-      notify('optin', 'type=' + encodeURIComponent(optinType || ''));
-    };
-    window.stash_sdk.openExternalBrowser = function(url) {
-      notify('externalBrowser', 'url=' + encodeURIComponent(url || ''));
-    };
-    window.stash_sdk.expand = function() {
-      notify('expand');
-    };
-    window.stash_sdk.collapse = function() {
-      notify('collapse');
-    };
-    if (!window.__stashUnrealPreviewCloseWrapped) {
-      window.__stashUnrealPreviewCloseWrapped = true;
-      var originalClose = window.close;
-      window.close = function() {
-        notify('dismiss');
-        if (typeof originalClose === 'function') {
-          try { originalClose.apply(window, arguments); } catch (e) {}
-        }
-      };
-    }
-  }
-  ensureStashSdkBridge();
+})();
+)JS");
+	}
 
-  // Intentionally re-runnable: this script is (re-)injected on every page load and SPA navigation.
-  // Idempotence is handled per-feature above (the __stashUnrealPreview* guards inside each applier do
-  // the real work), so there is deliberately no single top-level "already injected" guard here.
+	/**
+	 * window.stash_sdk as Stash Native 3.0.0 injects it into the checkout card (docs/stash-sdk-js.md).
+	 * Each call goes to the host twice, as a console message and as a stash-unreal-preview:// navigation;
+	 * the per-call id lets the host drop the second copy, so repeated payment events stay distinct.
+	 * Injected into the card page only: the system browser gets no bridge on device either.
+	 */
+	inline FString GetStashSdkScript()
+	{
+		return TEXT(R"JS(
+(function() {
+  if (window !== window.top) { return; }
+  var callPrefix = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  var callCount = 0;
+  var firstTelemetryCallAt = null;
+
+  function notify(path, params) {
+    try {
+      var query = 'id=' + callPrefix + '-' + (++callCount);
+      if (params) {
+        for (var key in params) {
+          if (Object.prototype.hasOwnProperty.call(params, key)) {
+            query += '&' + key + '=' + encodeURIComponent(params[key]);
+          }
+        }
+      }
+      console.log('__STASH_PREVIEW__:' + path + '?' + query);
+      window.location.href = 'stash-unreal-preview:///' + path + '?' + query;
+    } catch (e) {}
+  }
+
+  // externalBrowser and openLink accept http and https only; other values are ignored, as on device.
+  function webUrl(url) {
+    var text = (url !== undefined && url !== null) ? String(url) : '';
+    return /^https?:\/\//i.test(text) ? text : null;
+  }
+
+  var sdk = window.stash_sdk = window.stash_sdk || {};
+
+  sdk.onPaymentSuccess = function(order) {
+    var payload = '';
+    if (order !== undefined && order !== null) {
+      try { payload = (typeof order === 'string') ? order : JSON.stringify(order); } catch (e) { return; }
+      if (typeof payload !== 'string') { payload = ''; }
+    }
+    notify('paymentSuccess', { order: payload });
+  };
+  sdk.onPaymentFailure = function() { notify('paymentFailure'); };
+  sdk.lock = function() { notify('lock'); };
+  sdk.unlock = function() { notify('unlock'); };
+  // Older page names that native keeps as aliases; openExternalBrowser below likewise.
+  sdk.onPurchaseProcessing = sdk.lock;
+  sdk.onProcessingCompleted = sdk.unlock;
+  sdk.expand = function() { notify('expand'); };
+  sdk.collapse = function() { notify('collapse'); };
+  sdk.externalBrowser = function(url, options) {
+    var target = webUrl(url);
+    if (!target) { return; }
+    var keepOpen = options === true || !!(options && options.keepOpen === true);
+    notify('externalBrowser', { url: target, keepOpen: keepOpen ? '1' : '0' });
+  };
+  sdk.openExternalBrowser = function(url) { sdk.externalBrowser(url); };
+  sdk.openLink = function(url) {
+    var target = webUrl(url);
+    if (target) { notify('openLink', { url: target }); }
+  };
+  // The editor has no haptics.
+  sdk.triggerHaptic = function(type) {};
+
+  // Same keys in the same order as the device; the host pushes what it simulates into
+  // window.__stashUnrealPreviewTelemetry, and values the preview cannot know are null.
+  sdk.getTelemetry = function() {
+    return new Promise(function(resolve, reject) {
+      var host = window.__stashUnrealPreviewTelemetry;
+      if (!host) { reject(new Error('Stash telemetry is not ready')); return; }
+      if (firstTelemetryCallAt === null) { firstTelemetryCallAt = Date.now(); }
+      var origin = null;
+      var loadTime = null;
+      try {
+        origin = performance.timeOrigin ? Math.round(performance.timeOrigin) : null;
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.loadEventEnd > 0) { loadTime = Math.round(nav.loadEventEnd); }
+      } catch (e) {}
+      resolve({
+        schemaVersion: 1,
+        platform: host.platform,
+        hardware: { manufacturer: host.manufacturer, model: host.model, memoryBytes: null },
+        os: { version: null, apiLevel: null },
+        app: { id: null, version: null, build: null, targetSdkVersion: null },
+        runtime: { sdkVersion: host.sdkVersion, webViewEngine: host.webViewEngine, webViewPackage: null, webViewVersion: null },
+        presentation: {
+          state: host.state,
+          keyboardVisible: host.keyboardVisible,
+          window: { width: host.windowWidth, height: host.windowHeight },
+          card: { width: host.cardWidth, height: host.cardHeight },
+          safeAreaInsets: { top: host.insetTop, right: host.insetRight, bottom: host.insetBottom, left: host.insetLeft },
+          fold: { state: null, orientation: null, separating: null },
+          orientationPreference: host.orientationPreference,
+          portraitApplied: host.portraitApplied,
+          multiWindow: host.multiWindow
+        },
+        power: { lowPowerMode: null, thermalState: null },
+        timing: {
+          firstCallAt: firstTelemetryCallAt,
+          pageLoadStartedAt: origin,
+          pageLoadedAt: (origin !== null && loadTime !== null) ? origin + loadTime : null,
+          pageLoadTimeMs: loadTime
+        }
+      });
+    });
+  };
+
+  try { window.close = function() { notify('close'); }; } catch (e) {}
 })();
 )JS");
 	}

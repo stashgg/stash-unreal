@@ -1,176 +1,26 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Blueprint Function Library
+// Stash Unreal Engine SDK - Blueprint Function Library (Stash Native 3.0.0)
 
 #pragma once
 
 #include <Kismet/BlueprintFunctionLibrary.h>
+
+#include "StashTypes.h"
 
 #include "StashBlueprint.generated.h"
 
 class UStashSubsystem;
 struct FLatentActionInfo;
 
-// Accepted range for Stash card/modal size ratios. Exported so the editor preview (StashEditor)
-// clamps identically to the runtime — one source of truth for the native SDK's accepted range.
-inline constexpr float StashRatioMin = 0.1f;
-inline constexpr float StashRatioMax = 1.0f;
-
-// Stash payment and lifecycle callbacks
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashPaymentSuccess);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashPaymentFailure);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashDialogDismissed);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStashOptInResponse, FString, OptInType);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStashPageLoaded, float, LoadTimeMs);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashNetworkError);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStashExternalPayment, FString, URL);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashPurchaseProcessing);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStashProcessingCompleted);
-
-/** Fired after end-of-frame viewport read; JPEG bytes suitable for Android checkout backdrop (assign to Card Config or Set Android Checkout Backdrop Bytes). */
-DECLARE_DYNAMIC_DELEGATE_OneParam(FOnStashViewportCaptureComplete, TArray<uint8>, ImageBytes);
-
 /**
- * Optional Android-only configuration for the Stash Native keep-alive foreground service (Chrome Custom Tabs / low-memory devices).
- */
-USTRUCT(BlueprintType)
-struct FStashKeepAliveConfig
-{
-	GENERATED_BODY()
-
-	/** Notification title shown while the user is outside the app. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	FString NotificationTitle;
-
-	/** Notification body text. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	FString NotificationText;
-
-	/**
-	 * Android only. Base name of a drawable in the game's merged APK (no @drawable/, no extension).
-	 * Example: "stash_icon" for res/drawable/stash_icon.png.
-	 * Leave empty to use the Stash SDK default notification icon.
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash",
-		meta = (DisplayName = "Notification Icon Drawable Name (Android)"))
-	FString NotificationIconDrawableName;
-};
-
-/**
- * Configuration for Stash Native card presentation (openCard).
+ * Stash nodes for Blueprint and the C++ entry point.
  *
- * Card slides up from bottom on phones; centered on tablets.
- * When force portrait is off, phone landscape uses configurable width/height ratios.
- */
-USTRUCT(BlueprintType)
-struct FStashCardConfig
-{
-	GENERATED_BODY()
-
-	/** When true, phone card is portrait-only; when false, card appears in current orientation with landscape sizing. Default false. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	bool bForcePortrait = false;
-
-	/** Phone card height ratio for portrait (0.1-1.0). Default 0.68. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float CardHeightRatioPortrait = 0.68f;
-
-	/** Phone card width ratio for landscape (0.1-1.0). Used when bForcePortrait is false. Default 0.7 (Stash Native 2.3.0 SDK default). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float CardWidthRatioLandscape = 0.7f;
-
-	/** Phone card height ratio for landscape (0.1-1.0). Used when bForcePortrait is false. Default 0.9 (Stash Native 2.3.0 SDK default). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float CardHeightRatioLandscape = 0.9f;
-
-	/** Tablet width ratio for portrait (0.1-1.0). Default 0.6. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletWidthRatioPortrait = 0.6f;
-
-	/** Tablet height ratio for portrait (0.1-1.0). Default 0.8. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletHeightRatioPortrait = 0.8f;
-
-	/** Tablet width ratio for landscape (0.1-1.0). Default 0.8. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletWidthRatioLandscape = 0.8f;
-
-	/** Tablet height ratio for landscape (0.1-1.0). Default 0.65. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletHeightRatioLandscape = 0.65f;
-
-	/** Optional shell background color as HTML hex (e.g. "#RRGGBB"). Leave empty for SDK default light/dark. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	FString BackgroundColor;
-
-	/**
-	 * Android only: optional PNG or JPEG bytes shown behind the dim overlay during force-portrait checkout
-	 * (stash-native `setBackdropBitmap`). When non-empty, Open Card With Config applies this on the UI thread
-	 * immediately before `openCard` in the same runnable (preferred over separate Set + Open calls).
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	TArray<uint8> AndroidCheckoutBackdrop;
-};
-
-/**
- * Configuration for Stash Native modal presentation (openModal).
+ * Runs on iOS and Android, where it calls Stash Native through Objective-C and JNI. In the editor,
+ * card and browser calls can open the Stash Preview tab instead (Project Settings > Plugins > Stash).
+ * Other platforms log a warning and do nothing.
  *
- * Modal always appears centered on screen. Supports independent sizing for phone/tablet and portrait/landscape.
- */
-USTRUCT(BlueprintType)
-struct FStashModalConfig
-{
-	GENERATED_BODY()
-
-	/** Whether tap outside and drag gestures can dismiss the modal. Default true. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	bool bAllowDismiss = true;
-
-	/** Phone width ratio for portrait (0.1-1.0). Default 0.9. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float PhoneWidthRatioPortrait = 0.9f;
-
-	/** Phone height ratio for portrait (0.1-1.0). Default 0.7. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float PhoneHeightRatioPortrait = 0.7f;
-
-	/** Phone width ratio for landscape (0.1-1.0). Default 0.7. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float PhoneWidthRatioLandscape = 0.7f;
-
-	/** Phone height ratio for landscape (0.1-1.0). Default 0.85. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float PhoneHeightRatioLandscape = 0.85f;
-
-	/** Tablet width ratio for portrait (0.1-1.0). Default 0.6. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletWidthRatioPortrait = 0.6f;
-
-	/** Tablet height ratio for portrait (0.1-1.0). Default 0.7. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletHeightRatioPortrait = 0.7f;
-
-	/** Tablet width ratio for landscape (0.1-1.0). Default 0.5. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletWidthRatioLandscape = 0.5f;
-
-	/** Tablet height ratio for landscape (0.1-1.0). Default 0.8. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash", meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0"))
-	float TabletHeightRatioLandscape = 0.8f;
-
-	/** Optional shell background color as HTML hex (e.g. "#RRGGBB"). Leave empty for SDK default light/dark. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
-	FString BackgroundColor;
-};
-
-/**
- * Stash Blueprint Function Library
- *
- * Static nodes under the Stash category in Blueprint (Open Card, Open Modal, Get Stash Subsystem, etc.).
- * Mobile-only at runtime on device targets: iOS and Android call into StashNative via Obj-C / JNI.
- * In the editor (Windows/macOS), Open Card / Open Modal can route to the Stash Preview panel when enabled.
- *
- * Callbacks: use Get Stash Subsystem and bind to its events. Do not also bind legacy static delegates on this class.
- * Implementation split: StashBlueprint.cpp (this API), StashBlueprintCallbacks.cpp (dispatch), platform callback .cpp files.
+ * Call from the game thread. Results arrive as events on UStashSubsystem (Get Stash Subsystem), on the
+ * game thread, in the order the SDK sent them.
  */
 UCLASS()
 class STASH_API UStashBlueprint : public UBlueprintFunctionLibrary
@@ -178,290 +28,246 @@ class STASH_API UStashBlueprint : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
-	UStashBlueprint(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {};
-
 	// ========================================================================
 	// Config factories
 	// ========================================================================
 
 	/**
-	 * Builds a card config with all options. Use in Blueprint with Open Card With Config.
+	 * Builds a card config. Defaults are the native defaults. Use with Open Card With Config.
 	 *
-	 * @param bForcePortrait When true, phone card is portrait-only; when false, uses current orientation and landscape ratios.
-	 * @param CardHeightRatioPortrait Phone card height in portrait (0.1-1.0).
-	 * @param CardWidthRatioLandscape Phone card width in landscape when force portrait off (0.1-1.0).
-	 * @param CardHeightRatioLandscape Phone card height in landscape when force portrait off (0.1-1.0).
-	 * @param TabletWidthRatioPortrait Tablet width in portrait (0.1-1.0).
-	 * @param TabletHeightRatioPortrait Tablet height in portrait (0.1-1.0).
-	 * @param TabletWidthRatioLandscape Tablet width in landscape (0.1-1.0).
-	 * @param TabletHeightRatioLandscape Tablet height in landscape (0.1-1.0).
-	 * @param BackgroundColor Optional HTML hex shell color (e.g. "#RRGGBB"); leave empty for SDK default.
-	 * Assign **Android Checkout Backdrop** (byte array) on the returned struct in Blueprint (Set members / Break-Make) after viewport capture.
+	 * @param OrientationPreference Portrait checkout on phones, also in landscape games.
+	 * @param PreferredContentWidth Preferred content width in points (iOS) or dp (Android).
+	 * @param PreferredContentHeight Preferred resting content height.
+	 * @param MaximumContentHeight Height limit when the page expands the card; 0 uses all available height.
+	 * @param EdgeMargin Margin between the card and the screen edges.
+	 * @param bAllowDismiss Whether the player can dismiss the card.
+	 * @param bAutoClose Close the card after payment success or failure.
 	 */
-	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Card Config"))
+	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Card Config", AdvancedDisplay = "PreferredContentWidth,PreferredContentHeight,MaximumContentHeight,EdgeMargin"))
 	static FStashCardConfig MakeStashCardConfig(
-		bool bForcePortrait = false,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float CardHeightRatioPortrait = 0.68f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float CardWidthRatioLandscape = 0.7f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float CardHeightRatioLandscape = 0.9f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletWidthRatioPortrait = 0.6f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletHeightRatioPortrait = 0.8f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletWidthRatioLandscape = 0.8f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletHeightRatioLandscape = 0.65f,
-		FString BackgroundColor = TEXT("")
-	);
-
-	/**
-	 * Builds a modal config with all options. Use in Blueprint with Open Modal With Config.
-	 * Ratio inputs are clamped to 0.1–1.0 (same validation as Open Modal With Config).
-	 *
-	 * @param bAllowDismiss Whether tap outside and drag gestures can dismiss the modal.
-	 * @param PhoneWidthRatioPortrait Phone width in portrait (0.1-1.0).
-	 * @param PhoneHeightRatioPortrait Phone height in portrait (0.1-1.0).
-	 * @param PhoneWidthRatioLandscape Phone width in landscape (0.1-1.0).
-	 * @param PhoneHeightRatioLandscape Phone height in landscape (0.1-1.0).
-	 * @param TabletWidthRatioPortrait Tablet width in portrait (0.1-1.0).
-	 * @param TabletHeightRatioPortrait Tablet height in portrait (0.1-1.0).
-	 * @param TabletWidthRatioLandscape Tablet width in landscape (0.1-1.0).
-	 * @param TabletHeightRatioLandscape Tablet height in landscape (0.1-1.0).
-	 * @param BackgroundColor Optional HTML hex shell color (e.g. "#RRGGBB"); leave empty for SDK default.
-	 */
-	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Modal Config"))
-	static FStashModalConfig MakeStashModalConfig(
+		EStashOrientationPreference OrientationPreference = EStashOrientationPreference::FollowHost,
+		float PreferredContentWidth = 400.f,
+		float PreferredContentHeight = 560.f,
+		float MaximumContentHeight = 720.f,
+		float EdgeMargin = 16.f,
 		bool bAllowDismiss = true,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float PhoneWidthRatioPortrait = 0.9f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float PhoneHeightRatioPortrait = 0.7f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float PhoneWidthRatioLandscape = 0.7f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float PhoneHeightRatioLandscape = 0.85f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletWidthRatioPortrait = 0.6f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletHeightRatioPortrait = 0.7f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletWidthRatioLandscape = 0.5f,
-		UPARAM(meta = (ClampMin = "0.1", ClampMax = "1.0", UIMin = "0.1", UIMax = "1.0")) float TabletHeightRatioLandscape = 0.8f,
-		FString BackgroundColor = TEXT("")
-	);
+		bool bAutoClose = true);
 
-	// ========================================================================
-	// Card presentation
-	// ========================================================================
+	/** Builds a browser config for Open Browser With Config. */
+	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Browser Config"))
+	static FStashBrowserConfig MakeStashBrowserConfig(EStashOrientationPreference OrientationPreference = EStashOrientationPreference::FollowHost);
 
-	/**
-	 * Opens the Stash card with default sizing (drawer on phones, centered on tablets).
-	 *
-	 * @param URL The URL to load in the card
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Card"))
-	static void OpenCard(const FString& URL);
-
-	/**
-	 * Opens the Stash card with custom sizing configuration.
-	 *
-	 * @param URL The URL to load in the card
-	 * @param Config Configuration for card/tablet sizing (use Make Stash Card Config)
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Card With Config"))
-	static void OpenCardWithConfig(const FString& URL, const FStashCardConfig& Config);
-
-	/**
-	 * Checks if the Stash card or modal is currently open.
-	 * Kept BlueprintCallable (not Pure) because on Android this crosses into Java via JNI.
-	 *
-	 * @return true if card or modal is displayed
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Card Open"))
-	static bool IsCardOpen();
-
-	/**
-	 * Checks if a purchase is currently being processed.
-	 * When true, the checkout UI cannot be dismissed by the user.
-	 * Kept BlueprintCallable (not Pure) because on Android this crosses into Java via JNI.
-	 *
-	 * @return true if a purchase is in progress
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Purchase Processing"))
-	static bool IsPurchaseProcessing();
-
-	/**
-	 * Dismisses the currently displayed Stash card or modal.
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Dismiss Card"))
-	static void DismissCard();
-
-	// ========================================================================
-	// System browser
-	// ========================================================================
-
-	/**
-	 * Opens the URL in the platform browser (SFSafariViewController on iOS, Chrome Custom Tabs on Android).
-	 * No in-app UI, no config, no callbacks.
-	 *
-	 * @param URL The URL to open
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Browser"))
-	static void OpenBrowser(const FString& URL);
-
-	/**
-	 * Dismisses the in-app browser view. iOS only; no-op on Android (Chrome Custom Tabs cannot be closed by the app).
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Close Browser"))
-	static void CloseBrowser();
-
-	// ========================================================================
-	// Modal presentation
-	// ========================================================================
-
-	/**
-	 * Opens a URL in a centered modal dialog with default configuration.
-	 * Unlike OpenCard which uses drawer/centered card, OpenModal always shows a centered modal on all devices.
-	 *
-	 * @param URL The URL to load in the modal
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Modal"))
-	static void OpenModal(const FString& URL);
-
-	/**
-	 * Opens a URL in a centered modal dialog with custom configuration.
-	 *
-	 * @param URL The URL to load in the modal
-	 * @param Config Configuration for sizing, drag bar, and dismiss behavior (use Make Stash Modal Config)
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Modal With Config"))
-	static void OpenModalWithConfig(const FString& URL, const FStashModalConfig& Config);
-
-	// ========================================================================
-	// Platform configuration & Android checkout backdrop
-	// ========================================================================
+	/** Builds a scanner config for Open Scanner With Config. Empty strings keep the built-in wording. */
+	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Scanner Config"))
+	static FStashScannerConfig MakeStashScannerConfig(
+		FString HeaderText,
+		FString CalloutTitle,
+		FString CalloutSubtitle,
+		FString CameraUnavailableText,
+		FString ConnectedText,
+		bool bShowCallout = true);
 
 	/**
 	 * Builds a keep-alive config for Set Android Keep Alive Config (Android only).
 	 *
-	 * @param NotificationTitle Notification title while the user is outside the app.
-	 * @param NotificationText Notification body text.
-	 * @param NotificationIconDrawableName Drawable base name in the game APK (no @drawable/, no extension); leave empty for SDK default.
+	 * @param NotificationTitle Notification title while the player is outside the game.
+	 * @param NotificationText Notification text.
+	 * @param NotificationIconDrawableName Drawable base name in the game APK (no @drawable/, no extension); empty for the SDK default.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Keep Alive Config"))
 	static FStashKeepAliveConfig MakeStashKeepAliveConfig(
 		FString NotificationTitle,
 		FString NotificationText,
-		FString NotificationIconDrawableName = TEXT("")
-	);
+		FString NotificationIconDrawableName = TEXT(""));
+
+	// ========================================================================
+	// Checkout card
+	// ========================================================================
+
+	/** Opens a checkout card with the native defaults. Ignored while a card or the scanner is presented, or on iOS while Safari from Open Browser is open. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Card"))
+	static void OpenCard(const FString& URL);
+
+	/** Opens a checkout card with a config (Make Stash Card Config). Ignored while a card, the scanner, or on iOS Safari from Open Browser is presented. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Card With Config"))
+	static void OpenCardWithConfig(const FString& URL, const FStashCardConfig& Config);
 
 	/**
-	 * (iOS) When enabled, the app stays in landscape when card/modal is not open; portrait is allowed only while Stash UI is displayed. Call at game startup for landscape-only games. No effect on Android.
-	 *
-	 * @param bEnable true to lock to landscape when card closed, false to use default orientations
+	 * True while a card or the scanner is presented, including the frame in which it was opened. A browser opened
+	 * with Open Browser counts on iOS but not on Android; a card under a browser counts on both.
+	 * BlueprintCallable rather than Pure: it crosses into Java or the iOS main thread.
 	 */
-	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Landscape Lock When Card Closed"))
-	static void SetLandscapeLockWhenCardClosed(bool bEnable);
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Currently Presented"))
+	static bool IsCurrentlyPresented();
+
+	/** True while checkout is processing a purchase. The player cannot dismiss the card meanwhile. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Purchase Processing"))
+	static bool IsPurchaseProcessing();
 
 	/**
-	 * (Android) Enables the Stash Native keep-alive foreground service so the app is less likely to be killed when the user leaves for Chrome Custom Tabs. No effect on iOS.
+	 * Dismisses the presented card or scanner, also while a purchase is processing, and fires On Card Dismissed or
+	 * On Scanner Dismissed. On iOS it also closes Safari from Open Browser, firing On Browser Dismissed.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Dismiss"))
+	static void Dismiss();
+
+	/** Tears down any card, scanner or browser immediately, without events. Use when the game leaves the flow for good. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Reset Presentation State"))
+	static void ResetPresentationState();
+
+	// ========================================================================
+	// System browser
+	// ========================================================================
+
+	/** Opens a URL in Safari (SFSafariViewController) on iOS or Chrome Custom Tabs on Android. Fires On Browser Dismissed when it closes. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Browser"))
+	static void OpenBrowser(const FString& URL);
+
+	/** Opens a URL in the browser with a config (Make Stash Browser Config). The config applies on iOS only. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Browser With Config"))
+	static void OpenBrowserWithConfig(const FString& URL, const FStashBrowserConfig& Config);
+
+	/**
+	 * Closes the browser. iOS: closes Safari opened by Open Browser or by checkout, and fires On Browser Dismissed.
+	 * Android: closes a browser that checkout opened over the card with keepOpen; Custom Tabs from Open Browser cannot be closed.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Close Browser"))
+	static void CloseBrowser();
+
+	/** iOS only: closes Safari without any event, for example when the payment deep link has arrived. No effect on Android. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Dismiss Browser (iOS)"))
+	static void DismissBrowser();
+
+	// ========================================================================
+	// QR code linking (requires the StashCodeLink plugin)
+	// ========================================================================
+
+	/**
+	 * Opens the QR scanner in a native card. Results arrive as On Qr Code Scanned, On Scanner Dismissed or On Scanner Error.
+	 * Without the StashCodeLink plugin, On Scanner Error fires with ScannerUnavailable and nothing opens.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Scanner"))
+	static void OpenScanner();
+
+	/** Opens the QR scanner with custom text (Make Stash Scanner Config). */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Scanner With Config"))
+	static void OpenScannerWithConfig(const FStashScannerConfig& Config);
+
+	/** True when the StashCodeLink module is in the build (and on Android, its CameraX and ZXing libraries). */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Scanner Available"))
+	static bool IsScannerAvailable();
+
+	// ========================================================================
+	// SDK information and settings
+	// ========================================================================
+
+	/** The Stash Native SDK version in the build, for example "3.0.0". Empty on other platforms. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Get Stash SDK Version"))
+	static FString GetSdkVersion();
+
+	/**
+	 * Makes checkout web views inspectable (Safari Web Inspector, chrome://inspect). Off by default.
+	 * For debug and QA builds only; set it before opening a card.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Inspectable Web Views Enabled"))
+	static void SetInspectableWebViewsEnabled(bool bEnabled);
+
+	/** Whether checkout web views are inspectable. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Inspectable Web Views Enabled"))
+	static bool IsInspectableWebViewsEnabled();
+
+	// ========================================================================
+	// Android: keep-alive service and portrait backdrop
+	// ========================================================================
+
+	/**
+	 * (Android) Starts a short foreground service while the browser is open, so low-memory devices are less likely to
+	 * kill the game. Default off. No effect on iOS.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Android Keep Alive Enabled"))
 	static void SetAndroidKeepAliveEnabled(bool bEnabled);
 
-	/**
-	 * (Android) Sets notification title, text, and optional notification icon (drawable name) for the keep-alive service. Call after Set Android Keep Alive Enabled if needed. No effect on iOS.
-	 */
+	/** (Android) Whether the keep-alive service is enabled. False on iOS. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Is Android Keep Alive Enabled"))
+	static bool IsAndroidKeepAliveEnabled();
+
+	/** (Android) Notification title, text and icon for the keep-alive service. No effect on iOS. */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Android Keep Alive Config"))
 	static void SetAndroidKeepAliveConfig(const FStashKeepAliveConfig& Config);
 
 	/**
-	 * (Android) Passes encoded image bytes (PNG or JPEG) to Stash Native before Open Card / Open Modal to reduce flash during
-	 * landscape-to-portrait transitions. Uses stash-native `setBackdropBitmap` (decoded PNG/JPEG). Cleared automatically when the card is dismissed; you may also call Clear Android Checkout Backdrop. Prefer filling **Android Checkout Backdrop** on **Stash Card Config** so open runs in one UI step with **Open Card With Config**. No effect on iOS or other platforms.
+	 * (Android) PNG or JPEG bytes shown behind the next portrait card in a landscape game, to hide the rotation.
+	 * Consumed by the next card that opens. Prefer filling Android Checkout Backdrop on the card config. No effect on iOS.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Android Checkout Backdrop Bytes"))
 	static void SetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes);
 
-	/**
-	 * (Android) Clears any checkout backdrop set via Set Android Checkout Backdrop Bytes. No effect on iOS or other platforms.
-	 */
+	/** (Android) Drops a backdrop that was set for a card that never opened. No effect on iOS. */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Clear Android Checkout Backdrop"))
 	static void ClearAndroidCheckoutBackdrop();
 
 	/**
-	 * (Android) Captures the game viewport after the current frame finishes rendering, compresses to JPEG, and returns bytes via the delegate.
-	 * Prefer **Capture Viewport For Android Checkout Backdrop (Latent)** in Widget Blueprints (white exec chain, no delegate binding).
-	 *
-	 * @param WorldContextObject World, Actor, Player Controller, or Game Instance used to schedule the capture
-	 * @param OnComplete Called on the game thread with JPEG bytes or an empty array on failure
+	 * (Android) Captures the game viewport after the current frame, compresses it to JPEG and returns the bytes through
+	 * the delegate on the game thread (empty on failure). In Widget Blueprints prefer the latent node.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Capture Viewport For Android Checkout Backdrop (Delegate)", WorldContext = "WorldContextObject"))
 	static void CaptureViewportForAndroidCheckoutBackdrop(UObject* WorldContextObject, FOnStashViewportCaptureComplete OnComplete);
 
 	/**
-	 * (Android) Latent action that captures the game viewport after the current frame finishes rendering, compresses to JPEG, and outputs bytes on the white **Completed** exec pin.
-	 * Prefer this node in Widget Blueprints (no delegate binding). Wire **Completed** → set **Android Checkout Backdrop** on **Stash Card Config** → **Open Card With Config**.
-	 *
-	 * @param WorldContextObject World, Actor, Player Controller, or Game Instance used to schedule the capture
-	 * @param OutImageBytes JPEG bytes on success, or an empty array on failure
+	 * (Android) Latent node: captures the game viewport after the current frame and outputs JPEG bytes on Completed
+	 * (empty on failure). Wire Completed > set Android Checkout Backdrop on the card config > Open Card With Config.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Capture Viewport For Android Checkout Backdrop", WorldContext = "WorldContextObject", Latent, LatentInfo = "LatentInfo"))
 	static void CaptureViewportForAndroidCheckoutBackdropLatent(UObject* WorldContextObject, TArray<uint8>& OutImageBytes, FLatentActionInfo LatentInfo);
 
 	// ========================================================================
-	// Callbacks (Blueprint + recommended C++)
+	// Events
 	// ========================================================================
 
 	/**
-	 * Returns the Stash Subsystem so you can bind to On Payment Success, On Dialog Dismissed, etc. in Blueprint.
-	 * In Blueprint: call "Get Stash Subsystem", then use "Assign [event]" or "Add [event]" on the returned object.
-	 * World context can be a World, Actor, Player Controller, or Game Instance; pass Self from Level Blueprint or an Actor in a running game.
-	 * @return The subsystem, or null if no valid world is available (e.g. in editor before Play-in-Editor, or invalid context).
+	 * Returns the Stash Subsystem, which carries the events (On Payment Success, On Card Dismissed, ...).
+	 * In Blueprint, bind with Assign or Bind Event on the returned object.
+	 * @return The subsystem, or null without a game world (for example in the editor outside Play In Editor).
 	 */
 	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Get Stash Subsystem", WorldContext = "WorldContextObject"))
 	static UStashSubsystem* GetStashSubsystem(UObject* WorldContextObject);
 
 	// ========================================================================
-	// Legacy static delegates (C++ only). Prefer UStashSubsystem via GetStashSubsystem.
-	// Do not bind both subsystem events and these static delegates — each native callback fires both.
-	//
-	// DEPRECATED: these static delegates are slated for removal in the next major version.
-	// Migrate C++ integrations to GetStashSubsystem()->On*. (No UE_DEPRECATED macro here on purpose:
-	// the plugin still broadcasts these internally, which would spam its own build with warnings.)
+	// Removed in 3.0.0 (Stash Native 3 has no counterpart)
 	// ========================================================================
-	
-	/** @deprecated Prefer GetStashSubsystem()->OnPaymentSuccess for new C++ integrations. */
-	static FOnStashPaymentSuccess OnPaymentSuccess;
-	
-	/** @deprecated Prefer GetStashSubsystem()->OnPaymentFailure for new C++ integrations. */
-	static FOnStashPaymentFailure OnPaymentFailure;
-	
-	/** @deprecated Prefer GetStashSubsystem()->OnDialogDismissed for new C++ integrations. */
-	static FOnStashDialogDismissed OnDialogDismissed;
-	
-	/** @deprecated Prefer GetStashSubsystem()->OnOptInResponse for new C++ integrations. */
-	static FOnStashOptInResponse OnOptInResponse;
-	
-	/** @deprecated Prefer GetStashSubsystem()->OnPageLoaded for new C++ integrations. */
-	static FOnStashPageLoaded OnPageLoaded;
 
-	/** @deprecated Prefer GetStashSubsystem()->OnNetworkError for new C++ integrations. */
-	static FOnStashNetworkError OnNetworkError;
+	/** Removed in 3.0.0. Opens a checkout card with the native defaults. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Modal", DeprecatedFunction, DeprecationMessage = "Stash Native 3 has no modal. This node now opens a checkout card; use Open Card."))
+	static void OpenModal(const FString& URL);
 
-	/** @deprecated Prefer GetStashSubsystem()->OnExternalPayment for new C++ integrations. */
-	static FOnStashExternalPayment OnExternalPayment;
+	/** Removed in 3.0.0. Opens a checkout card; only bAllowDismiss carries over. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Open Modal With Config", DeprecatedFunction, DeprecationMessage = "Stash Native 3 has no modal. This node now opens a checkout card; use Open Card With Config."))
+	static void OpenModalWithConfig(const FString& URL, const FStashModalConfig& Config);
 
-	/** @deprecated Prefer GetStashSubsystem()->OnPurchaseProcessing for new C++ integrations. */
-	static FOnStashPurchaseProcessing OnPurchaseProcessing;
+	/** Removed in 3.0.0. */
+	UFUNCTION(BlueprintPure, Category = "Stash", meta = (DisplayName = "Make Stash Modal Config", DeprecatedFunction, DeprecationMessage = "Stash Native 3 has no modal. Use Make Stash Card Config and Open Card With Config."))
+	static FStashModalConfig MakeStashModalConfig(bool bAllowDismiss = true);
 
-	/** @deprecated Prefer GetStashSubsystem()->OnProcessingCompleted for new C++ integrations. */
-	static FOnStashProcessingCompleted OnProcessingCompleted;
-	
+	/** Removed in 3.0.0. Does nothing: Stash Native 3 presents portrait checkout without rotating the game. */
+	UFUNCTION(BlueprintCallable, Category = "Stash", meta = (DisplayName = "Set Landscape Lock When Card Closed", DeprecatedFunction, DeprecationMessage = "No longer needed: the game keeps its orientation. For portrait checkout set Orientation Preference to Portrait on the card config."))
+	static void SetLandscapeLockWhenCardClosed(bool bEnable);
+
 	// ========================================================================
-	// Internal — called from StashAndroidNativeCallbacks / StashIOSNativeCallbacks
+	// Internal: called by the platform bridges (StashHelper.java, StashIOSBridge.mm) on any thread
 	// ========================================================================
-	static void HandlePaymentSuccess();
+	static void HandlePaymentSuccess(const FString& Order);
 	static void HandlePaymentFailure();
-	static void HandleDialogDismissed();
-	static void HandleOptInResponse(const FString& OptInType);
+	static void HandleCardDismissed();
 	static void HandlePageLoaded(float LoadTimeMs);
 	static void HandleNetworkError();
 	static void HandleExternalPayment(const FString& URL);
-	static void HandlePurchaseProcessing();
-	static void HandleProcessingCompleted();
+	static void HandleBrowserDismissed();
+	static void HandleQrCodeScanned(const FString& Content);
+	static void HandleScannerDismissed();
+	static void HandleScannerError(EStashScannerError Error, const FString& Message);
 
 #if WITH_EDITOR
-	/** Pins the PIE world for editor preview callbacks (GetCurrentPlayWorld is unreliable from the preview webview). */
+	/** Pins the PIE world for editor preview callbacks (GetCurrentPlayWorld is unreliable from the preview web view). */
 	static void SetEditorPreviewCallbackWorld(UWorld* World);
 	static void ClearEditorPreviewCallbackWorld();
 #endif

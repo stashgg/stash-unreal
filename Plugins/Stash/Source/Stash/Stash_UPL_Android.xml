@@ -71,36 +71,16 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
   </gradleProperties>
 
   <!-- Declare your own classes -->
-  <!-- ProGuard keeps — see README "Third-party libraries & ProGuard". -->
   <proguardAdditions>
     <insert>
-      <!-- Disabling class obfuscation -->
+      <!-- The plugin's Java classes are called from C++ through JNI by name, and call back into C++
+           through native methods; R8 must not rename or remove them. -->
       -dontwarn com.Plugins.**
       -keep class com.Plugins.** { *; }
       -keep interface com.Plugins.** { *; }
-      -keep public class com.Plugins.Stash.** { public protected *; }
 
-      <!-- Stash Native SDK classes.
-           AND-03 / AND-10: the full "-keep class com.stash.** { *; }" is REQUIRED by StashHelper.java's
-           purchase-processing reflection into stash-native PRIVATE fields/classes (StashNativeCard.plugin,
-           plugin.webView, plugin.currentDialog, StashNativeCardPortraitActivity.isPurchaseProcessing/webView).
-           R8 would strip those private members without this keep. Keep coupled to that reflection — only
-           narrow this rule if/when StashHelper.java's reflection is removed. -->
-      -dontwarn com.stash.**
-      -keep class com.stash.** { *; }
-      -keep interface com.stash.** { *; }
-
-      <!-- AND-10: narrowed from a blanket androidx.** keep to only what the SDK touches (verified in the
-           2.3.0 AAR: androidx.browser, androidx.core, androidx.webkit). The AAR ships its own consumer
-           rules for its public API; keeping all of AndroidX cost real APK size under R8. -->
-      -dontwarn androidx.browser.**
-      -keep class androidx.browser.** { *; }
-      -dontwarn androidx.webkit.**
-      -keep class androidx.webkit.** { *; }
-      -dontwarn androidx.core.app.**
-      -keep class androidx.core.app.** { *; }
-
-      <!-- AND-10: removed dead "-keep class com.facebook.** { *; }" — zero Facebook classes exist in the AAR. -->
+      <!-- The StashNative AAR ships its own consumer rules (proguard.txt) for its public API, which
+           is all the plugin uses. No reflection into SDK internals remains. -->
     </insert>
   </proguardAdditions>
 
@@ -112,7 +92,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
 
 
   <!-- optional updates applied to AndroidManifest.xml -->
-  <!-- Manifest permissions merged here — see README "Manifest permissions & privacy review". -->
+  <!-- No permissions are added here; the StashNative AAR merges what it needs (INTERNET, foreground service). -->
   <androidManifestUpdates>
 
     <!-- AND-11: UE4 / ≤5.2 compat only — no-op on newer engines. Matches "com.epicgames.ue4.SplashActivity";
@@ -131,7 +111,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
     <!-- AND-07: removed the AD_ID permission add and the WRITE/READ_EXTERNAL_STORAGE edits — none relate to
          Stash Pay checkout (template leftovers that forced Play Data-safety declarations onto every integrator).
          The StashNative AAR manifest already merges INTERNET + foreground-service permissions, which is all
-         checkout needs. (Paired with DOC-13 on the README side.) -->
+         checkout needs. -->
 
 
     <!-- add Elements -->
@@ -153,8 +133,8 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
     <insert>
       <!-- AND-09: removed the ext{ android{ compileSdkVersion 35; buildTypes.release.minifyEnabled false } }
            override. A third-party payment plugin must not silently force the host app's compile SDK or
-           disable release minification app-wide. The plugin's ProGuard keeps above already protect the SDK
-           if the game enables minification. -->
+           disable release minification app-wide. If the game enables minification, the AAR's consumer rules
+           protect the SDK and the keeps above protect the plugin. -->
       repositories {
         mavenCentral()
         flatDir {
@@ -163,36 +143,22 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
       }
     </insert>
 
-    <!-- androidx.core:1.13.x pulls kotlin-stdlib 1.8.x; other deps may still pull kotlin-stdlib-jdk7/jdk8 1.6.x,
-         which duplicate classes merged into kotlin-stdlib 1.8+ → checkDebugDuplicateClasses fails. -->
-    <insert>
-      configurations.all {
-        resolutionStrategy.eachDependency { details ->
-          if (details.requested.group == 'org.jetbrains.kotlin') {
-            details.useVersion '1.8.22'
-          }
-        }
-      }
-    </insert>
-
     <!-- dependencies *.AAR libraries -->
     <insert>
       dependencies {
-      // AND-08: removed okhttp (×2), com.google.android.play:review, guava, and androidx.work:work-runtime —
-      // a constant-pool scan of the 2.3.0 AAR shows ZERO references to any of them (okhttp 3.12.x is also EOL
-      // since 2021 with known CVEs). The SDK references only androidx.browser/core/webkit (+ annotation).
-      implementation 'androidx.annotation:annotation:1.0.0'
-
-      // Stash Native 2.1+ keep-alive calls ServiceCompat.startForeground(Service, int, Notification, int).
-      // UE4's default transitive androidx.core is often too old → NoSuchMethodError without an explicit pin.
-      implementation 'androidx.core:core:1.13.1'
-
-      // Stash Native SDK - pre-built AAR (see gradleCopies StashNative-*.aar → libs/StashNative.aar)
+      // Stash Native SDK, prebuilt AAR (gradleCopies below puts it at libs/StashNative.aar).
+      // A file-based AAR carries no Maven metadata, so its dependencies are listed here, matching
+      // stash-native 3.0.0 Android/stashnative/build.gradle.
       implementation(name: 'StashNative', ext: 'aar')
-
-      // Dependencies required by Stash Native SDK
+      implementation 'androidx.core:core:1.12.0'
+      implementation 'androidx.webkit:webkit:1.11.0'
+      implementation 'androidx.window:window:1.4.0'
+      implementation 'androidx.window:window-java:1.4.0'
+      // Optional in the SDK (compileOnly there); without it external links open in the system
+      // browser instead of Chrome Custom Tabs.
       implementation 'androidx.browser:browser:1.7.0'
-      implementation 'androidx.webkit:webkit:1.5.0'
+      // @Keep annotations in the plugin's Java sources.
+      implementation 'androidx.annotation:annotation:1.0.0'
       }
     </insert>
 
@@ -203,8 +169,8 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
   <!--
     AndroidX migration: beforeEvaluate walks every .java under the UE-generated Gradle rootProject
     (Intermediate/Android/.../gradle/, not the game C++ repo) and replaces legacy android.support.*
-    strings with androidx.* mappings. Logs "Updating ... in file ..." per hit. See README
-    "Android build integration (Stash_UPL_Android.xml)".
+    strings with androidx.* mappings. Logs "Updating ... in file ..." per hit (README, Installation >
+    Android).
   -->
   <baseBuildGradleAdditions>
     <insert>
@@ -266,7 +232,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
 
   <!-- Copy pre-built Stash Native AAR to gradle project libs folder -->
   <gradleCopies>
-    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNative-2.3.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNative.aar" />
+    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNative-3.0.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNative.aar" />
   </gradleCopies>
 
 

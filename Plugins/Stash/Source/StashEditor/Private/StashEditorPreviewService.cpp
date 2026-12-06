@@ -1,18 +1,29 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.0.0)
 
 #include "StashEditorPreviewService.h"
 #include "SStashPreviewPanel.h"
 #include "StashEditorPreviewTab.h"
-#include "StashPreviewJsBridge.h"
 #include "StashPreviewCallbackUrl.h"
 #include "StashEditorLog.h"
 #include "StashBlueprint.h"
 #include "StashEditorSettings.h"
 #include "HAL/PlatformProcess.h"
-#include "GenericPlatform/GenericPlatformHttp.h"
 #include "Misc/App.h"
 #include "Async/Async.h"
 #include "Modules/ModuleManager.h"
+
+namespace
+{
+	/** Scanner shows its Connected text this long before it closes and reports the scan. */
+	constexpr float ScannerConnectedSeconds = 0.8f;
+
+	bool IsWebUrl(const FString& Url)
+	{
+		return Url.StartsWith(TEXT("http://"), ESearchCase::IgnoreCase)
+			|| Url.StartsWith(TEXT("https://"), ESearchCase::IgnoreCase);
+	}
+}
 
 TSharedRef<FStashEditorPreviewService> FStashEditorPreviewService::Get()
 {
@@ -71,196 +82,286 @@ FString FStashEditorPreviewService::NormalizeUrl(const FString& URL) const
 	{
 		return FString();
 	}
-	if (URL.StartsWith(TEXT("http://")) || URL.StartsWith(TEXT("https://")))
+	if (IsWebUrl(URL))
 	{
 		return URL;
 	}
 	return FString(TEXT("https://")) + URL;
 }
 
-bool FStashEditorPreviewService::PrepareSession(const FString& URL, EStashPreviewPresentationMode Mode)
+// ---------------------------------------------------------------------------------------------------
+// Session lifecycle
+// ---------------------------------------------------------------------------------------------------
+
+bool FStashEditorPreviewService::BeginSession(EStashPreviewPresentationMode Mode, const FString& Url, const TCHAR* Caller)
 {
-	if (!IsPreviewEnabled())
+	if (Session.bIsOpen)
 	{
+		// Native presents one card, scanner or browser at a time and ignores busy opens.
+		UE_LOG(LogStashEditor, Warning, TEXT("[StashPreview] %s ignored: a Stash presentation is already open."), Caller);
 		return false;
 	}
 	EnsureWebBrowserLoaded();
-	const FString Normalized = NormalizeUrl(URL);
-	if (Normalized.IsEmpty())
-	{
-		return false;
-	}
-
 	Session.bIsOpen = true;
-	Session.bIsPurchaseProcessing = false;
-	Session.bForcePortraitLayout = false;
-	Session.bAllowDismiss = true;
+	++Session.Serial;
+	Session.PresentationMode = Mode;
+	Session.CurrentUrl = Url;
+	Session.bLocked = false;
+	Session.bOverlayBrowserOpen = false;
+	Session.OverlayBrowserUrl.Reset();
+	Session.bScannerConnected = false;
+	Session.bScannerCameraDenied = false;
 	Session.bKeyboardVisible = false;
 	Session.KeyboardInputType.Reset();
-	Session.CurrentUrl = Normalized;
-	Session.PresentationMode = Mode;
 	Session.LoadStartSeconds = FApp::GetCurrentTime();
 	Session.bPageLoadedFired = false;
-	ResetCallbackDedup();
+	DispatchedCallbackIds.Reset();
 	return true;
 }
 
-void FStashEditorPreviewService::CommitSession()
-{
-	EnsurePreviewTabOpen();
-	RefreshAllPanels();
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Session committed (%d): %s"),
-		static_cast<int32>(Session.PresentationMode), *Session.CurrentUrl);
-}
-
-bool FStashEditorPreviewService::OpenCard(const FString& URL, const FStashCardConfig& Config)
-{
-	if (!PrepareSession(URL, EStashPreviewPresentationMode::Card))
-	{
-		return false;
-	}
-	Session.CardConfig = Config;
-	Session.bForcePortraitLayout = Config.bForcePortrait;
-	if (Config.AndroidCheckoutBackdrop.Num() > 0)
-	{
-		Session.BackdropBytes = Config.AndroidCheckoutBackdrop;
-	}
-	CommitSession();
-	return true;
-}
-
-bool FStashEditorPreviewService::OpenModal(const FString& URL, const FStashModalConfig& Config)
-{
-	if (!PrepareSession(URL, EStashPreviewPresentationMode::Modal))
-	{
-		return false;
-	}
-	Session.ModalConfig = Config;
-	Session.bAllowDismiss = Config.bAllowDismiss;
-	CommitSession();
-	return true;
-}
-
-bool FStashEditorPreviewService::OpenBrowser(const FString& URL)
-{
-	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
-	if (Settings && !Settings->bOpenBrowserInPreviewPanel)
-	{
-		const FString Normalized = NormalizeUrl(URL);
-		if (!Normalized.IsEmpty())
-		{
-			FPlatformProcess::LaunchURL(*Normalized, nullptr, nullptr);
-			UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] OpenBrowser → OS browser: %s"), *Normalized);
-			return true;
-		}
-		return false;
-	}
-	if (!PrepareSession(URL, EStashPreviewPresentationMode::Browser))
-	{
-		return false;
-	}
-	CommitSession();
-	return true;
-}
-
-void FStashEditorPreviewService::EndSession(bool bFireDismiss)
+void FStashEditorPreviewService::CloseSessionState()
 {
 	if (!Session.bIsOpen)
 	{
 		return;
 	}
+	if (Session.PresentationMode == EStashPreviewPresentationMode::Card)
+	{
+		Session.BackdropBytes.Reset();
+	}
+	CancelScannerTimer();
 	Session.bIsOpen = false;
-	Session.bIsPurchaseProcessing = false;
+	Session.bLocked = false;
+	Session.bOverlayBrowserOpen = false;
+	Session.OverlayBrowserUrl.Reset();
+	Session.bScannerConnected = false;
+	Session.bScannerCameraDenied = false;
 	Session.bKeyboardVisible = false;
 	Session.KeyboardInputType.Reset();
-	ResetCallbackDedup();
 	RefreshAllPanels();
-	if (bFireDismiss)
+}
+
+void FStashEditorPreviewService::EndSession(TFunctionRef<void()> Notify)
+{
+	if (!Session.bIsOpen)
 	{
-		UStashBlueprint::HandleDialogDismissed();
+		return;
 	}
-	// Deferred on purpose: the game-thread task queue is FIFO, so the broadcast tasks that the Handle*
-	// callbacks (HandleDialogDismissed / HandlePaymentSuccess / …) enqueue run before this one and still
-	// see the pinned preview world. Collapsing this to a direct call would clear the world first and make
-	// late callbacks resolve against whatever world the fallback finds.
-	AsyncTask(ENamedThreads::GameThread, []()
+	// Native closes the presentation before the callback, so the game can open the next one from it.
+	CloseSessionState();
+	Notify();
+	ReleaseCallbackWorldWhenIdle();
+}
+
+void FStashEditorPreviewService::EndSessionSilently()
+{
+	EndSession([]() {});
+}
+
+void FStashEditorPreviewService::ReleaseCallbackWorldWhenIdle()
+{
+	// Deferred on purpose: Handle* queue their broadcasts on the game thread, and those must still find the
+	// pinned PIE world. A broadcast that opens the next presentation pins the world again, so keep it then.
+	TWeakPtr<FStashEditorPreviewService> WeakThis = AsShared();
+	AsyncTask(ENamedThreads::GameThread, [WeakThis]()
 	{
-		UStashBlueprint::ClearEditorPreviewCallbackWorld();
+		const TSharedPtr<FStashEditorPreviewService> This = WeakThis.Pin();
+		if (!This.IsValid() || !This->Session.bIsOpen)
+		{
+			UStashBlueprint::ClearEditorPreviewCallbackWorld();
+		}
 	});
 }
 
 void FStashEditorPreviewService::ResetTransientSessionState()
 {
-	Session.bIsPurchaseProcessing = false;
+	Session.bLocked = false;
 	Session.bKeyboardVisible = false;
 	Session.KeyboardInputType.Reset();
-	ResetCallbackDedup();
 	RefreshAllPanels();
 }
 
-void FStashEditorPreviewService::ResetCallbackDedup()
+void FStashEditorPreviewService::CancelScannerTimer()
 {
-	LastPreviewCallbackDedupKey.Reset();
-	LastPreviewCallbackTime = -1.0;
-	DispatchedTerminalKeys.Reset();
+	if (ScannerTimerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(ScannerTimerHandle);
+		ScannerTimerHandle.Reset();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// IStashEditorPreviewBridge
+// ---------------------------------------------------------------------------------------------------
+
+bool FStashEditorPreviewService::OpenCard(const FString& URL, const FStashCardConfig& Config)
+{
+	if (!IsPreviewEnabled())
+	{
+		return false;
+	}
+	const FString Normalized = NormalizeUrl(URL);
+	if (Normalized.IsEmpty())
+	{
+		return false;
+	}
+	// A busy open is handled (ignored), so the runtime does not log the unsupported-platform warning.
+	if (BeginSession(EStashPreviewPresentationMode::Card, Normalized, TEXT("OpenCard")))
+	{
+		Session.CardConfig = Config;
+		if (Config.AndroidCheckoutBackdrop.Num() > 0)
+		{
+			Session.BackdropBytes = Config.AndroidCheckoutBackdrop;
+		}
+		EnsurePreviewTabOpen();
+		RefreshAllPanels();
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Card opened (URL length %d)"), Normalized.Len());
+	}
+	return true;
+}
+
+bool FStashEditorPreviewService::OpenBrowser(const FString& URL)
+{
+	const FString Normalized = NormalizeUrl(URL);
+	if (Normalized.IsEmpty())
+	{
+		return false;
+	}
+	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
+	if (Settings && !Settings->bOpenBrowserInPreviewPanel)
+	{
+		FPlatformProcess::LaunchURL(*Normalized, nullptr, nullptr);
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] OpenBrowser opened the OS browser; no On Browser Dismissed follows (URL length %d)"), Normalized.Len());
+		return true;
+	}
+	if (!IsPreviewEnabled())
+	{
+		return false;
+	}
+	if (BeginSession(EStashPreviewPresentationMode::Browser, Normalized, TEXT("OpenBrowser")))
+	{
+		EnsurePreviewTabOpen();
+		RefreshAllPanels();
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Browser opened (URL length %d)"), Normalized.Len());
+	}
+	return true;
+}
+
+bool FStashEditorPreviewService::OpenScanner(const FStashScannerConfig& Config)
+{
+	if (!IsPreviewEnabled())
+	{
+		return false;
+	}
+	if (BeginSession(EStashPreviewPresentationMode::Scanner, FString(), TEXT("OpenScanner")))
+	{
+		Session.ScannerConfig = Config;
+		EnsurePreviewTabOpen();
+		RefreshAllPanels();
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Scanner opened"));
+	}
+	return true;
 }
 
 bool FStashEditorPreviewService::CloseBrowser()
 {
-	if (Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Browser)
+	if (Session.IsCardOpen() && Session.bOverlayBrowserOpen)
 	{
-		if (Session.ActivePlatform == EStashPreviewPlatform::Android)
-		{
-			// Chrome Custom Tabs cannot be closed by the app — mirror the device no-op.
-			UE_LOG(LogStashEditor, Warning, TEXT("[StashPreview] CloseBrowser is a no-op on Android (Chrome Custom Tabs). Use the simulated back button or Dismiss to close the preview."));
-			return true;
-		}
-		EndSession(true);
+		// A keepOpen browser closes back to the card without an event, on both platforms.
+		Session.bOverlayBrowserOpen = false;
+		Session.OverlayBrowserUrl.Reset();
+		RefreshAllPanels();
+		return true;
+	}
+	if (!Session.bIsOpen || Session.PresentationMode != EStashPreviewPresentationMode::Browser)
+	{
+		return false;
+	}
+	if (Session.ActivePlatform == EStashPreviewPlatform::Android)
+	{
+		UE_LOG(LogStashEditor, Warning, TEXT("[StashPreview] CloseBrowser has no effect on Android: Chrome Custom Tabs cannot be closed by the app. Use Back or the browser's close button."));
+		return true;
+	}
+	EndSession([]() { UStashBlueprint::HandleBrowserDismissed(); });
+	return true;
+}
+
+bool FStashEditorPreviewService::DismissBrowser()
+{
+	if (Session.ActivePlatform == EStashPreviewPlatform::Android)
+	{
+		// iOS-only API.
+		return false;
+	}
+	if (Session.IsCardOpen() && Session.bOverlayBrowserOpen)
+	{
+		Session.bOverlayBrowserOpen = false;
+		Session.OverlayBrowserUrl.Reset();
+		RefreshAllPanels();
+		return true;
+	}
+	if (!Session.bIsOpen || Session.PresentationMode != EStashPreviewPresentationMode::Browser)
+	{
+		return false;
+	}
+	EndSessionSilently();
+	return true;
+}
+
+bool FStashEditorPreviewService::Dismiss()
+{
+	// Works while locked: only the player is blocked from closing a processing card.
+	if (Session.IsCardOpen())
+	{
+		EndSession([]() { UStashBlueprint::HandleCardDismissed(); });
+		return true;
+	}
+	if (Session.IsScannerOpen())
+	{
+		EndSession([]() { UStashBlueprint::HandleScannerDismissed(); });
+		return true;
+	}
+	// On iOS, Safari from Open Browser is the SDK's session too, and dismiss closes it.
+	if (Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Browser
+		&& Session.ActivePlatform == EStashPreviewPlatform::iOS)
+	{
+		EndSession([]() { UStashBlueprint::HandleBrowserDismissed(); });
 		return true;
 	}
 	return false;
 }
 
-bool FStashEditorPreviewService::DismissCard()
+bool FStashEditorPreviewService::ResetPresentationState()
 {
-	// Device parity: openBrowser launches Custom Tabs / SFSafariViewController, which the native
-	// card-state / dismiss API does not act on. A full-bleed Browser session is not a dismissable card.
-	if (!Session.bIsOpen || Session.PresentationMode == EStashPreviewPresentationMode::Browser)
+	if (!Session.bIsOpen)
 	{
 		return false;
 	}
-	if (Session.bIsPurchaseProcessing)
-	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] DismissCard ignored while purchase is processing"));
-		return false;
-	}
-	EndSession(true);
+	EndSessionSilently();
 	return true;
 }
 
-bool FStashEditorPreviewService::IsCardOpen() const
+bool FStashEditorPreviewService::IsCurrentlyPresented() const
 {
-	// Device parity: a Browser session (Custom Tabs / Safari VC on device) is not reflected by the
-	// native card-state query, so game logic branching on IsCardOpen behaves the same in preview and on hardware.
-	return Session.bIsOpen && Session.PresentationMode != EStashPreviewPresentationMode::Browser;
+	if (Session.IsCardOpen() || Session.IsScannerOpen())
+	{
+		return true;
+	}
+	// A standalone browser counts on iOS (Safari is presented by the SDK) and not on Android (Custom Tabs).
+	return Session.bIsOpen
+		&& Session.PresentationMode == EStashPreviewPresentationMode::Browser
+		&& Session.ActivePlatform == EStashPreviewPlatform::iOS;
 }
 
 bool FStashEditorPreviewService::IsPurchaseProcessing() const
 {
-	return Session.bIsPurchaseProcessing;
-}
-
-void FStashEditorPreviewService::SetLandscapeLockWhenCardClosed(bool bEnable)
-{
-	Session.bLandscapeLockWhenCardClosed = bEnable;
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetLandscapeLockWhenCardClosed: %d (preview device stays landscape while no Stash UI is open)"), bEnable ? 1 : 0);
-	RefreshAllPanels();
+	return Session.IsCardOpen() && Session.bLocked;
 }
 
 void FStashEditorPreviewService::SetAndroidKeepAliveEnabled(bool bEnabled)
 {
 	Session.bKeepAliveEnabled = bEnabled;
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetAndroidKeepAliveEnabled: %d (shown as a notification mock on Android presets in Browser mode)"), bEnabled ? 1 : 0);
+	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetAndroidKeepAliveEnabled: %d (shown as a notification on Android presets while a browser is open)"), bEnabled ? 1 : 0);
 	RefreshAllPanels();
 }
 
@@ -270,6 +371,24 @@ void FStashEditorPreviewService::SetAndroidKeepAliveConfig(const FStashKeepAlive
 	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetAndroidKeepAliveConfig: title=%s"), *Config.NotificationTitle);
 	RefreshAllPanels();
 }
+
+void FStashEditorPreviewService::SetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes)
+{
+	Session.BackdropBytes = ImageBytes;
+	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetAndroidCheckoutBackdropBytes: %d bytes"), ImageBytes.Num());
+	RefreshAllPanels();
+}
+
+void FStashEditorPreviewService::ClearAndroidCheckoutBackdrop()
+{
+	Session.BackdropBytes.Reset();
+	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] ClearAndroidCheckoutBackdrop"));
+	RefreshAllPanels();
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Device and panel plumbing
+// ---------------------------------------------------------------------------------------------------
 
 void FStashEditorPreviewService::SetActivePlatform(EStashPreviewPlatform Platform)
 {
@@ -287,31 +406,6 @@ void FStashEditorPreviewService::SetPreviewDeviceEmulation(const FString& UserAg
 	PreviewPlatformHint = PlatformHint;
 }
 
-void FStashEditorPreviewService::HandleAndroidBack()
-{
-	if (!Session.bIsOpen)
-	{
-		return;
-	}
-	if (Session.bKeyboardVisible)
-	{
-		SetKeyboardVisible(false, FString());
-		return;
-	}
-	if (Session.bIsPurchaseProcessing)
-	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Back ignored while purchase is processing"));
-		return;
-	}
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Modal && !Session.bAllowDismiss)
-	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Back ignored (modal allowDismiss=false)"));
-		return;
-	}
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Back → dismiss"));
-	EndSession(true);
-}
-
 void FStashEditorPreviewService::SetKeyboardVisible(bool bVisible, const FString& InputType)
 {
 	if (Session.bKeyboardVisible == bVisible && Session.KeyboardInputType == InputType)
@@ -320,20 +414,6 @@ void FStashEditorPreviewService::SetKeyboardVisible(bool bVisible, const FString
 	}
 	Session.bKeyboardVisible = bVisible;
 	Session.KeyboardInputType = bVisible ? InputType : FString();
-	RefreshAllPanels();
-}
-
-void FStashEditorPreviewService::SetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes)
-{
-	Session.BackdropBytes = ImageBytes;
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] SetAndroidCheckoutBackdropBytes: %d bytes"), ImageBytes.Num());
-	RefreshAllPanels();
-}
-
-void FStashEditorPreviewService::ClearAndroidCheckoutBackdrop()
-{
-	Session.BackdropBytes.Reset();
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] ClearAndroidCheckoutBackdrop"));
 	RefreshAllPanels();
 }
 
@@ -374,16 +454,58 @@ void FStashEditorPreviewService::EnsurePreviewTabOpen()
 	}
 }
 
-namespace
+// ---------------------------------------------------------------------------------------------------
+// Player input
+// ---------------------------------------------------------------------------------------------------
+
+void FStashEditorPreviewService::HandleUserDismiss()
 {
-	bool IsTerminalCallbackPath(const FString& Path)
+	if (!Session.AllowsUserDismiss())
 	{
-		return Path == TEXT("paymentSuccess")
-			|| Path == TEXT("paymentFailure")
-			|| Path == TEXT("optin")
-			|| Path == TEXT("externalBrowser");
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Dismiss ignored: %s"),
+			Session.bLocked ? TEXT("the page locked the card") : TEXT("Allow Dismiss is off or nothing is open"));
+		return;
+	}
+	Dismiss();
+}
+
+void FStashEditorPreviewService::HandleAndroidBack()
+{
+	if (!Session.bIsOpen)
+	{
+		return;
+	}
+	if (Session.bKeyboardVisible)
+	{
+		SetKeyboardVisible(false, FString());
+		return;
+	}
+	if (Session.IsBrowserSurfaceOpen())
+	{
+		HandleBrowserCloseButton();
+		return;
+	}
+	HandleUserDismiss();
+}
+
+void FStashEditorPreviewService::HandleBrowserCloseButton()
+{
+	if (Session.IsCardOpen() && Session.bOverlayBrowserOpen)
+	{
+		Session.bOverlayBrowserOpen = false;
+		Session.OverlayBrowserUrl.Reset();
+		RefreshAllPanels();
+		return;
+	}
+	if (Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Browser)
+	{
+		EndSession([]() { UStashBlueprint::HandleBrowserDismissed(); });
 	}
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Page events
+// ---------------------------------------------------------------------------------------------------
 
 bool FStashEditorPreviewService::DispatchPreviewCallbackUrl(const FString& Url)
 {
@@ -393,170 +515,210 @@ bool FStashEditorPreviewService::DispatchPreviewCallbackUrl(const FString& Url)
 	{
 		return false;
 	}
-
-	const FString DedupKey = StashPreviewCallbackUrl::BuildDedupKey(Path, Query);
-	if (IsTerminalCallbackPath(Path))
+	const FString CallId = StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("id"));
+	if (!CallId.IsEmpty())
 	{
-		// Terminal callbacks fire at most once per session, no matter how many channels
-		// (console message, navigation intercept, CEF scheme handler) deliver them or how far apart —
-		// an editor hitch longer than the rolling window must never double-fire OnPaymentSuccess.
-		if (DispatchedTerminalKeys.Contains(DedupKey))
+		bool bAlreadyHandled = false;
+		DispatchedCallbackIds.Add(CallId, &bAlreadyHandled);
+		if (bAlreadyHandled)
 		{
 			return false;
 		}
-		DispatchedTerminalKeys.Add(DedupKey);
-	}
-	else
-	{
-		// Non-terminal (repeatable) callbacks keep the short rolling-time window so the same key
-		// arriving on multiple channels within a frame or two collapses to one dispatch.
-		const double Now = FApp::GetCurrentTime();
-		if (DedupKey == LastPreviewCallbackDedupKey
-			&& LastPreviewCallbackTime >= 0.0
-			&& (Now - LastPreviewCallbackTime) < PreviewCallbackDedupSeconds)
-		{
-			return false;
-		}
-		LastPreviewCallbackDedupKey = DedupKey;
-		LastPreviewCallbackTime = Now;
 	}
 
-	const FString CanonicalUrl = StashPreviewCallbackUrl::BuildPreviewCallbackUrl(Path, Query);
-	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback URL: %s"), *CanonicalUrl);
-	HandleCallback(Path, Query);
+	if (!StashPreviewCallbackUrl::IsPassiveCallbackPath(Path))
+	{
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Page call: %s"), *Path);
+	}
+	// Handled on a later tick: the page calls arrive inside CEF callbacks of the web view that a closing
+	// card destroys. Game-thread tasks keep their order.
+	TWeakPtr<FStashEditorPreviewService> WeakThis = AsShared();
+	AsyncTask(ENamedThreads::GameThread, [WeakThis, Path, Query]()
+	{
+		if (const TSharedPtr<FStashEditorPreviewService> This = WeakThis.Pin())
+		{
+			This->HandleCallback(Path, Query);
+		}
+	});
 	return true;
-}
-
-void FStashEditorPreviewService::FinishProcessingIfActive()
-{
-	if (Session.bIsPurchaseProcessing)
-	{
-		Session.bIsPurchaseProcessing = false;
-		UStashBlueprint::HandleProcessingCompleted();
-	}
 }
 
 void FStashEditorPreviewService::HandleCallback(const FString& Path, const FString& Query)
 {
-	auto ParseQueryParam = [&Query](const TCHAR* Key) -> FString
+	if (Path == TEXT("keyboardShow"))
 	{
-		if (Query.IsEmpty())
-		{
-			return FString();
-		}
-		TArray<FString> Pairs;
-		Query.ParseIntoArray(Pairs, TEXT("&"));
-		const FString Prefix = FString(Key) + TEXT("=");
-		for (const FString& Pair : Pairs)
-		{
-			if (Pair.StartsWith(Prefix))
-			{
-				FString Value = Pair.Mid(Prefix.Len());
-				Value = FGenericPlatformHttp::UrlDecode(Value);
-				return Value;
-			}
-		}
-		return FString();
-	};
-
-	// Terminal callbacks are gated on an open session: Simulate buttons (and late/duplicate channel
-	// deliveries) must not broadcast payment events into game code when nothing is open.
+		SetKeyboardVisible(true, StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("type")));
+		return;
+	}
+	if (Path == TEXT("keyboardHide"))
+	{
+		SetKeyboardVisible(false, FString());
+		return;
+	}
+	// The bridge exists only in the card page; late calls after the card closed are dropped.
+	if (!Session.IsCardOpen())
+	{
+		return;
+	}
 	if (Path == TEXT("paymentSuccess"))
 	{
-		if (!Session.bIsOpen)
-		{
-			return;
-		}
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: paymentSuccess"));
-		FinishProcessingIfActive();
-		UStashBlueprint::HandlePaymentSuccess();
-		EndSession(false);
+		HandlePaymentSuccess(StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("order")));
 	}
 	else if (Path == TEXT("paymentFailure"))
 	{
-		if (!Session.bIsOpen)
-		{
-			return;
-		}
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: paymentFailure"));
-		FinishProcessingIfActive();
-		UStashBlueprint::HandlePaymentFailure();
-		EndSession(false);
+		HandlePaymentFailure();
 	}
-	else if (Path == TEXT("purchaseProcessing"))
+	else if (Path == TEXT("lock"))
 	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: purchaseProcessing"));
-		Session.bIsPurchaseProcessing = true;
-		UStashBlueprint::HandlePurchaseProcessing();
-		RefreshAllPanels();
+		SetLocked(true);
 	}
-	else if (Path == TEXT("optin"))
+	else if (Path == TEXT("unlock"))
 	{
-		if (!Session.bIsOpen)
-		{
-			return;
-		}
-		const FString OptInType = ParseQueryParam(TEXT("type"));
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: optin (type=%s)"), *OptInType);
-		UStashBlueprint::HandleOptInResponse(OptInType);
-		EndSession(false);
-	}
-	else if (Path == TEXT("externalBrowser"))
-	{
-		if (!Session.bIsOpen)
-		{
-			return;
-		}
-		const FString ExternalUrl = ParseQueryParam(TEXT("url"));
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: externalBrowser (url=%s)"), *ExternalUrl);
-		UStashBlueprint::HandleExternalPayment(ExternalUrl);
-		EndSession(false);
-	}
-	else if (Path == TEXT("dismiss"))
-	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: dismiss"));
-		if (!Session.bIsPurchaseProcessing)
-		{
-			EndSession(true);
-		}
+		SetLocked(false);
 	}
 	else if (Path == TEXT("expand"))
 	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: expand"));
-		SetCardSheetExpandedFromSdk(true);
+		SetCardExpanded(true);
 	}
 	else if (Path == TEXT("collapse"))
 	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: collapse"));
-		SetCardSheetExpandedFromSdk(false);
+		SetCardExpanded(false);
 	}
-	else if (Path == TEXT("processingCompleted"))
+	else if (Path == TEXT("externalBrowser"))
 	{
-		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Callback: processingCompleted"));
-		Session.bIsPurchaseProcessing = false;
-		UStashBlueprint::HandleProcessingCompleted();
-		RefreshAllPanels();
+		HandleExternalBrowser(
+			StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("url")),
+			StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("keepOpen")) == TEXT("1"));
 	}
-	else if (Path == TEXT("keyboardShow"))
+	else if (Path == TEXT("openLink"))
 	{
-		const FString InputType = ParseQueryParam(TEXT("type"));
-		UE_LOG(LogStashEditor, Verbose, TEXT("[StashPreview] Callback: keyboardShow (type=%s)"), *InputType);
-		SetKeyboardVisible(true, InputType);
+		HandleOpenLink(StashPreviewCallbackUrl::GetQueryParam(Query, TEXT("url")));
 	}
-	else if (Path == TEXT("keyboardHide"))
+	else if (Path == TEXT("close"))
 	{
-		UE_LOG(LogStashEditor, Verbose, TEXT("[StashPreview] Callback: keyboardHide"));
-		SetKeyboardVisible(false, FString());
+		HandlePageClose();
 	}
 	else
 	{
-		UE_LOG(LogStashEditor, Warning, TEXT("[StashPreview] Unknown callback path: %s"), *Path);
+		UE_LOG(LogStashEditor, Warning, TEXT("[StashPreview] Unknown page call: %s"), *Path);
 	}
+}
+
+void FStashEditorPreviewService::HandlePaymentSuccess(const FString& Order)
+{
+	if (!Session.IsCardOpen())
+	{
+		return;
+	}
+	if (Session.CardConfig.bAutoClose)
+	{
+		EndSession([Order]() { UStashBlueprint::HandlePaymentSuccess(Order); });
+		return;
+	}
+	UStashBlueprint::HandlePaymentSuccess(Order);
+}
+
+void FStashEditorPreviewService::HandlePaymentFailure()
+{
+	if (!Session.IsCardOpen())
+	{
+		return;
+	}
+	if (Session.CardConfig.bAutoClose)
+	{
+		EndSession([]() { UStashBlueprint::HandlePaymentFailure(); });
+		return;
+	}
+	UStashBlueprint::HandlePaymentFailure();
+}
+
+void FStashEditorPreviewService::SetLocked(bool bLocked)
+{
+	if (!Session.IsCardOpen() || Session.bLocked == bLocked)
+	{
+		return;
+	}
+	Session.bLocked = bLocked;
+	RefreshAllPanels();
+}
+
+void FStashEditorPreviewService::HandlePageClose()
+{
+	// window.close() is independent of Allow Dismiss, but a locked card ignores it.
+	if (!Session.IsCardOpen() || Session.bLocked)
+	{
+		return;
+	}
+	EndSession([]() { UStashBlueprint::HandleCardDismissed(); });
+}
+
+void FStashEditorPreviewService::SetCardExpanded(bool bExpanded)
+{
+	PreviewPanels.RemoveAll([](const TWeakPtr<SStashPreviewPanel>& Weak) { return !Weak.IsValid(); });
+	for (const TWeakPtr<SStashPreviewPanel>& Weak : PreviewPanels)
+	{
+		if (TSharedPtr<SStashPreviewPanel> Panel = Weak.Pin())
+		{
+			Panel->SetCardExpanded(bExpanded);
+		}
+	}
+}
+
+void FStashEditorPreviewService::HandleExternalBrowser(const FString& Url, bool bKeepOpen)
+{
+	if (!Session.IsCardOpen() || !IsWebUrl(Url))
+	{
+		return;
+	}
+	if (bKeepOpen)
+	{
+		// The browser opens over the card, which stays; closing it fires nothing.
+		Session.bOverlayBrowserOpen = true;
+		Session.OverlayBrowserUrl = Url;
+		RefreshAllPanels();
+		UStashBlueprint::HandleExternalPayment(Url);
+		return;
+	}
+
+	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
+	if (Settings && !Settings->bOpenBrowserInPreviewPanel)
+	{
+		FPlatformProcess::LaunchURL(*Url, nullptr, nullptr);
+		EndSession([Url]() { UStashBlueprint::HandleExternalPayment(Url); });
+		return;
+	}
+	// The card closes without On Card Dismissed and the presentation continues as the browser,
+	// which fires On Browser Dismissed when it closes.
+	Session.BackdropBytes.Reset();
+	Session.PresentationMode = EStashPreviewPresentationMode::Browser;
+	Session.CurrentUrl = Url;
+	Session.bOverlayBrowserOpen = false;
+	Session.OverlayBrowserUrl.Reset();
+	Session.bLocked = false;
+	Session.bKeyboardVisible = false;
+	Session.KeyboardInputType.Reset();
+	RefreshAllPanels();
+	UStashBlueprint::HandleExternalPayment(Url);
+}
+
+void FStashEditorPreviewService::HandleOpenLink(const FString& Url)
+{
+	if (!IsWebUrl(Url))
+	{
+		return;
+	}
+	FPlatformProcess::LaunchURL(*Url, nullptr, nullptr);
+}
+
+void FStashEditorPreviewService::NotifyLoadStarted()
+{
+	Session.LoadStartSeconds = FApp::GetCurrentTime();
+	Session.bPageLoadedFired = false;
 }
 
 void FStashEditorPreviewService::NotifyLoadCompleted()
 {
-	if (Session.bPageLoadedFired || !Session.bIsOpen)
+	if (Session.bPageLoadedFired || !Session.IsCardOpen())
 	{
 		return;
 	}
@@ -565,62 +727,56 @@ void FStashEditorPreviewService::NotifyLoadCompleted()
 	UStashBlueprint::HandlePageLoaded(LoadTimeMs);
 }
 
-void FStashEditorPreviewService::NotifyLoadError()
+void FStashEditorPreviewService::NotifyLoadFailed()
 {
-	if (!Session.bIsOpen)
+	if (!Session.IsCardOpen())
 	{
 		return;
 	}
-	UStashBlueprint::HandleNetworkError();
-	EndSession(false);
+	EndSession([]() { UStashBlueprint::HandleNetworkError(); });
 }
 
-void FStashEditorPreviewService::SimulatePaymentSuccess()
+void FStashEditorPreviewService::SimulateNetworkError()
 {
-	DispatchPreviewCallbackUrl(TEXT("stash-unreal-preview:///paymentSuccess"));
+	NotifyLoadFailed();
 }
 
-void FStashEditorPreviewService::SimulatePaymentFailure()
+void FStashEditorPreviewService::SimulateQrCodeScan(const FString& Content)
 {
-	DispatchPreviewCallbackUrl(TEXT("stash-unreal-preview:///paymentFailure"));
-}
-
-void FStashEditorPreviewService::SimulatePurchaseProcessing()
-{
-	DispatchPreviewCallbackUrl(TEXT("stash-unreal-preview:///purchaseProcessing"));
-}
-
-void FStashEditorPreviewService::SimulateProcessingCompleted()
-{
-	DispatchPreviewCallbackUrl(TEXT("stash-unreal-preview:///processingCompleted"));
-}
-
-void FStashEditorPreviewService::SimulateOptInResponse(const FString& OptInType)
-{
-	DispatchPreviewCallbackUrl(FString::Printf(TEXT("stash-unreal-preview:///optin?type=%s"), *FGenericPlatformHttp::UrlEncode(OptInType)));
-}
-
-void FStashEditorPreviewService::SimulateDismiss()
-{
-	if (Session.bIsOpen && !Session.bIsPurchaseProcessing)
-	{
-		EndSession(true);
-	}
-}
-
-void FStashEditorPreviewService::SetCardSheetExpandedFromSdk(bool bExpanded)
-{
-	if (!Session.bIsOpen || Session.PresentationMode != EStashPreviewPresentationMode::Card)
+	if (!Session.IsScannerOpen() || Session.bScannerConnected)
 	{
 		return;
 	}
-
-	PreviewPanels.RemoveAll([](const TWeakPtr<SStashPreviewPanel>& Weak) { return !Weak.IsValid(); });
-	for (const TWeakPtr<SStashPreviewPanel>& Weak : PreviewPanels)
-	{
-		if (TSharedPtr<SStashPreviewPanel> Panel = Weak.Pin())
+	Session.bScannerConnected = true;
+	RefreshAllPanels();
+	const uint32 ScanSerial = Session.Serial;
+	TWeakPtr<FStashEditorPreviewService> WeakThis = AsShared();
+	ScannerTimerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+		[WeakThis, ScanSerial, Content](float)
 		{
-			Panel->SetCardSheetExpanded(bExpanded);
-		}
+			const TSharedPtr<FStashEditorPreviewService> This = WeakThis.Pin();
+			if (This.IsValid())
+			{
+				// The ticker removes this delegate when it returns false; drop the handle first so
+				// EndSession does not remove it again.
+				This->ScannerTimerHandle.Reset();
+				if (This->Session.IsScannerOpen() && This->Session.Serial == ScanSerial)
+				{
+					This->EndSession([&Content]() { UStashBlueprint::HandleQrCodeScanned(Content); });
+				}
+			}
+			return false;
+		}), ScannerConnectedSeconds);
+}
+
+void FStashEditorPreviewService::SimulateCameraPermissionDenied()
+{
+	if (!Session.IsScannerOpen() || Session.bScannerCameraDenied)
+	{
+		return;
 	}
+	// Reported once per scanner session; the scanner stays open.
+	Session.bScannerCameraDenied = true;
+	RefreshAllPanels();
+	UStashBlueprint::HandleScannerError(EStashScannerError::CameraPermissionDenied, TEXT("Camera access was denied (simulated in the editor preview)."));
 }

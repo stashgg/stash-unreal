@@ -1,4 +1,5 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview tab and Window menu entry (Stash Native 3.0.0)
 
 #include "StashEditorPreviewTab.h"
 #include "SStashPreviewPanel.h"
@@ -20,7 +21,7 @@ void FStashEditorPreviewTab::RegisterTabSpawner()
 		StashEditorPreviewTabInternal::TabId,
 		FOnSpawnTab::CreateStatic(&FStashEditorPreviewTab::SpawnPreviewTab))
 		.SetDisplayName(NSLOCTEXT("StashEditor", "StashPreviewTabTitle", "Stash Preview"))
-		.SetTooltipText(NSLOCTEXT("StashEditor", "StashPreviewTabTooltip", "Preview Stash card, modal, and browser flows in the editor."))
+		.SetTooltipText(NSLOCTEXT("StashEditor", "StashPreviewTabTooltip", "Preview the Stash checkout card, QR scanner and browser in the editor."))
 		.SetGroup(WorkspaceMenu::GetMenuStructure().GetToolsCategory());
 }
 

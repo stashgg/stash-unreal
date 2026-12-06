@@ -1,220 +1,77 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview card geometry (Stash Native 3.0.0)
 
 #include "StashPreviewLayout.h"
 
 namespace
 {
-	float ClampRatio(float Ratio)
-	{
-		// StashRatioMin/Max come from the runtime module (StashBlueprint.h) so the preview clamps
-		// to the same range as the device — one source of truth for the SDK's accepted range.
-		return FMath::Clamp(Ratio, StashRatioMin, StashRatioMax);
-	}
-
-	bool UsePortraitLayout(bool bDeviceLandscape, bool bForcePortrait)
-	{
-		return bForcePortrait || !bDeviceLandscape;
-	}
-
-	FString DescribeCardRatios(
-		const FStashCardConfig& Config,
-		const FStashPreviewSheetLayout& Layout,
-		bool bDeviceLandscape,
-		bool bForcePortrait)
-	{
-		const bool bPortrait = UsePortraitLayout(bDeviceLandscape, bForcePortrait);
-		if (Layout.bIsTablet)
-		{
-			if (bPortrait)
-			{
-				return FString::Printf(
-					TEXT("TabletWidthRatioPortrait=%.2f, TabletHeightRatioPortrait=%.2f"),
-					Config.TabletWidthRatioPortrait,
-					Config.TabletHeightRatioPortrait);
-			}
-			return FString::Printf(
-				TEXT("TabletWidthRatioLandscape=%.2f, TabletHeightRatioLandscape=%.2f"),
-				Config.TabletWidthRatioLandscape,
-				Config.TabletHeightRatioLandscape);
-		}
-		if (bPortrait)
-		{
-			return FString::Printf(TEXT("CardHeightRatioPortrait=%.2f"), Config.CardHeightRatioPortrait);
-		}
-		return FString::Printf(
-			TEXT("CardWidthRatioLandscape=%.2f, CardHeightRatioLandscape=%.2f"),
-			Config.CardWidthRatioLandscape,
-			Config.CardHeightRatioLandscape);
-	}
-
-	FString DescribeModalRatios(
-		const FStashModalConfig& Config,
-		const FStashPreviewSheetLayout& Layout,
-		bool bDeviceLandscape)
-	{
-		if (Layout.bIsTablet)
-		{
-			if (bDeviceLandscape)
-			{
-				return FString::Printf(
-					TEXT("TabletWidthRatioLandscape=%.2f, TabletHeightRatioLandscape=%.2f"),
-					Config.TabletWidthRatioLandscape,
-					Config.TabletHeightRatioLandscape);
-			}
-			return FString::Printf(
-				TEXT("TabletWidthRatioPortrait=%.2f, TabletHeightRatioPortrait=%.2f"),
-				Config.TabletWidthRatioPortrait,
-				Config.TabletHeightRatioPortrait);
-		}
-		if (bDeviceLandscape)
-		{
-			return FString::Printf(
-				TEXT("PhoneWidthRatioLandscape=%.2f, PhoneHeightRatioLandscape=%.2f"),
-				Config.PhoneWidthRatioLandscape,
-				Config.PhoneHeightRatioLandscape);
-		}
-		return FString::Printf(
-			TEXT("PhoneWidthRatioPortrait=%.2f, PhoneHeightRatioPortrait=%.2f"),
-			Config.PhoneWidthRatioPortrait,
-			Config.PhoneHeightRatioPortrait);
-	}
+	/** Native switches between the bottom card and the floating card at 600 points or dp. */
+	constexpr float WideWindowSize = 600.f;
 }
 
-FStashPreviewSheetLayout StashPreviewComputeCardLayout(
+FStashPreviewCardGeometry StashPreviewComputeCardGeometry(
 	const FStashCardConfig& Config,
-	const FStashPreviewDeviceSpec& Spec,
-	bool bDeviceLandscape)
+	const FVector2D& DeviceSize,
+	const FMargin& SafeArea,
+	float HandleHeight,
+	float KeyboardHeight,
+	bool bExpanded,
+	float DragContentHeight)
 {
-	FStashPreviewSheetLayout Layout;
-	Layout.bIsTablet = Spec.bTablet;
-	const bool bPortrait = UsePortraitLayout(bDeviceLandscape, Config.bForcePortrait);
-	const bool bEffectiveLandscape = !bPortrait;
-	const FVector2D DeviceSize = Spec.GetSize(bEffectiveLandscape);
-	const float DeviceW = DeviceSize.X;
-	const float DeviceH = DeviceSize.Y;
-	Layout.SafeArea = Spec.GetInsets(bEffectiveLandscape);
+	FStashPreviewCardGeometry Geometry;
+	const float DeviceW = FMath::Max(0.f, static_cast<float>(DeviceSize.X));
+	const float DeviceH = FMath::Max(0.f, static_cast<float>(DeviceSize.Y));
 
-	if (Spec.bTablet)
+	float RegionLeft = SafeArea.Left;
+	float RegionRight = DeviceW - SafeArea.Right;
+	const float RegionTop = SafeArea.Top;
+	float RegionBottom = DeviceH - SafeArea.Bottom;
+
+	const bool bNarrow = (RegionRight - RegionLeft) < WideWindowSize;
+	// Compact height is measured on the window, not on the space above the keyboard (Android does the same).
+	const bool bCompactHeight = DeviceH < WideWindowSize;
+	Geometry.bBottomAttached = bNarrow || bCompactHeight;
+
+	if (Geometry.bBottomAttached && bNarrow)
 	{
-		if (bPortrait)
-		{
-			Layout.Width = DeviceW * ClampRatio(Config.TabletWidthRatioPortrait);
-			Layout.Height = DeviceH * ClampRatio(Config.TabletHeightRatioPortrait);
-		}
-		else
-		{
-			Layout.Width = DeviceW * ClampRatio(Config.TabletWidthRatioLandscape);
-			Layout.Height = DeviceH * ClampRatio(Config.TabletHeightRatioLandscape);
-		}
-		Layout.HAlign = HAlign_Center;
-		Layout.VAlign = VAlign_Center;
-		Layout.bCardBottomDrawer = false;
-		Layout.bShowDragHandle = true;
+		// A full-width bottom card runs under the side insets, like the iOS sheet attached to the bottom edge.
+		RegionLeft = 0.f;
+		RegionRight = DeviceW;
 	}
-	else if (bPortrait)
+	if (!Geometry.bBottomAttached && KeyboardHeight > 0.f)
 	{
-		Layout.Width = DeviceW;
-		Layout.Height = DeviceH * ClampRatio(Config.CardHeightRatioPortrait);
-		Layout.HAlign = HAlign_Center;
-		Layout.VAlign = VAlign_Bottom;
-		Layout.bCardBottomDrawer = true;
-		Layout.bShowDragHandle = true;
-	}
-	else
-	{
-		Layout.Width = DeviceW * ClampRatio(Config.CardWidthRatioLandscape);
-		Layout.Height = DeviceH * ClampRatio(Config.CardHeightRatioLandscape);
-		Layout.HAlign = HAlign_Center;
-		Layout.VAlign = VAlign_Bottom;
-		Layout.bCardBottomDrawer = true;
-		Layout.bShowDragHandle = true;
+		// The floating card stays above the keyboard. The bottom card keeps its frame and pads its content instead.
+		RegionBottom = FMath::Min(RegionBottom, DeviceH - KeyboardHeight);
 	}
 
-	return Layout;
-}
+	const float RegionW = FMath::Max(0.f, RegionRight - RegionLeft);
+	const float RegionH = FMath::Max(0.f, RegionBottom - RegionTop);
+	const float Margin = FMath::Min(FMath::Max(0.f, Config.EdgeMargin), FMath::Min(RegionW, RegionH) / 4.f);
 
-FStashPreviewSheetLayout StashPreviewComputeModalLayout(
-	const FStashModalConfig& Config,
-	const FStashPreviewDeviceSpec& Spec,
-	bool bDeviceLandscape)
-{
-	FStashPreviewSheetLayout Layout;
-	Layout.bIsTablet = Spec.bTablet;
-	Layout.bIsModal = true;
-	Layout.bCardBottomDrawer = false;
-	Layout.bShowDragHandle = false;
-	Layout.HAlign = HAlign_Center;
-	Layout.VAlign = VAlign_Center;
-	const FVector2D DeviceSize = Spec.GetSize(bDeviceLandscape);
-	const float DeviceW = DeviceSize.X;
-	const float DeviceH = DeviceSize.Y;
-	Layout.SafeArea = Spec.GetInsets(bDeviceLandscape);
-
-	if (Spec.bTablet)
+	const float OuterHeight = FMath::Max(1.f, RegionH - (Geometry.bBottomAttached ? Margin : 2.f * Margin) - HandleHeight);
+	float ContentCap = OuterHeight;
+	if (Config.MaximumContentHeight > 0.f)
 	{
-		if (bDeviceLandscape)
-		{
-			Layout.Width = DeviceW * ClampRatio(Config.TabletWidthRatioLandscape);
-			Layout.Height = DeviceH * ClampRatio(Config.TabletHeightRatioLandscape);
-		}
-		else
-		{
-			Layout.Width = DeviceW * ClampRatio(Config.TabletWidthRatioPortrait);
-			Layout.Height = DeviceH * ClampRatio(Config.TabletHeightRatioPortrait);
-		}
+		ContentCap = FMath::Min(ContentCap, Config.MaximumContentHeight);
 	}
-	else if (bDeviceLandscape)
-	{
-		Layout.Width = DeviceW * ClampRatio(Config.PhoneWidthRatioLandscape);
-		Layout.Height = DeviceH * ClampRatio(Config.PhoneHeightRatioLandscape);
-	}
-	else
-	{
-		Layout.Width = DeviceW * ClampRatio(Config.PhoneWidthRatioPortrait);
-		Layout.Height = DeviceH * ClampRatio(Config.PhoneHeightRatioPortrait);
-	}
+	ContentCap = FMath::Max(1.f, ContentCap);
+	Geometry.RestingContentHeight = FMath::Clamp(Config.PreferredContentHeight, 1.f, ContentCap);
+	Geometry.ExpandedContentHeight = ContentCap;
+	Geometry.ContentHeight = DragContentHeight > 0.f
+		? FMath::Clamp(DragContentHeight, Geometry.RestingContentHeight, Geometry.ExpandedContentHeight)
+		: (bExpanded ? Geometry.ExpandedContentHeight : Geometry.RestingContentHeight);
 
-	return Layout;
-}
+	const float Width = (Geometry.bBottomAttached && bNarrow)
+		? RegionW
+		: FMath::Clamp(Config.PreferredContentWidth, 1.f, FMath::Max(1.f, RegionW - 2.f * Margin));
+	Geometry.BottomPaintThrough = Geometry.bBottomAttached ? SafeArea.Bottom : 0.f;
 
-FString StashPreviewDescribeActiveConfig(
-	EStashPreviewPresentationMode Mode,
-	const FStashPreviewSheetLayout& Layout,
-	const FStashCardConfig& CardConfig,
-	const FStashModalConfig& ModalConfig,
-	const FStashPreviewDeviceSpec& Spec,
-	bool bDeviceLandscape,
-	bool bForcePortrait)
-{
-	// Resolution is shown under the device dropdown; keep this block focused on layout-affecting facts.
-	const FString DeviceLine = FString::Printf(
-		TEXT("safe area: T=%.0f B=%.0f L=%.0f R=%.0f"),
-		Layout.SafeArea.Top, Layout.SafeArea.Bottom, Layout.SafeArea.Left, Layout.SafeArea.Right);
-
-	if (Mode == EStashPreviewPresentationMode::Browser)
-	{
-		return DeviceLine + TEXT("\nBrowser: full bleed");
-	}
-
-	const FString SheetSize = FString::Printf(TEXT("%.0f x %.0f"), Layout.Width, Layout.Height);
-
-	if (Mode == EStashPreviewPresentationMode::Card)
-	{
-		return FString::Printf(
-			TEXT("%s\nCard (%s drawer)\nforcePortrait: %s\nratios: %s\nshell: %s\napplied size: %s"),
-			*DeviceLine,
-			Layout.bCardBottomDrawer ? TEXT("bottom") : TEXT("centered"),
-			CardConfig.bForcePortrait ? TEXT("yes") : TEXT("no"),
-			*DescribeCardRatios(CardConfig, Layout, bDeviceLandscape, bForcePortrait),
-			CardConfig.BackgroundColor.IsEmpty() ? TEXT("(default)") : *CardConfig.BackgroundColor,
-			*SheetSize);
-	}
-
-	return FString::Printf(
-		TEXT("%s\nModal (centered)\nallowDismiss: %s\nratios: %s\nshell: %s\napplied size: %s"),
-		*DeviceLine,
-		ModalConfig.bAllowDismiss ? TEXT("yes") : TEXT("no"),
-		*DescribeModalRatios(ModalConfig, Layout, bDeviceLandscape),
-		ModalConfig.BackgroundColor.IsEmpty() ? TEXT("(default)") : *ModalConfig.BackgroundColor,
-		*SheetSize);
+	const float SurfaceH = Geometry.SurfaceHeightFor(Geometry.ContentHeight, HandleHeight);
+	const float X = RegionLeft + FMath::Max(0.f, (RegionW - Width) * 0.5f);
+	const float Y = Geometry.bBottomAttached
+		? DeviceH - SurfaceH
+		: RegionTop + FMath::Max(0.f, (RegionH - SurfaceH) * 0.5f);
+	Geometry.Position = FVector2D(X, Y);
+	Geometry.Size = FVector2D(Width, SurfaceH);
+	return Geometry;
 }

@@ -1,64 +1,138 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview panel: device frame, card, scanner and browser (Stash Native 3.0.0)
+
 #include "SStashPreviewPanel.h"
+#include "SStashPreviewCornerMask.h"
 #include "SStashPreviewDraggableSheet.h"
 #include "SStashPreviewKeyboard.h"
 #include "SStashPreviewStatusIcons.h"
-#include "SStashPreviewCornerMask.h"
-#include "StashEditorPreviewService.h"
-#include "StashPreviewDeviceCatalog.h"
-#include "StashPreviewJsBridge.h"
-#include "StashPreviewCallbackUrl.h"
-#include "StashPreviewLayout.h"
-#include "StashPreviewSchemeHandler.h"
-#include "StashEditorSettings.h"
 #include "StashEditorLog.h"
-#include "Misc/App.h"
-#include "Misc/Parse.h"
-#include "HAL/PlatformTime.h"
+#include "StashEditorPreviewService.h"
+#include "StashPreviewCallbackUrl.h"
+#include "StashPreviewJsBridge.h"
+#include "StashPreviewSchemeHandler.h"
+#include "Async/Async.h"
 #include "Brushes/SlateDynamicImageBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
+#include "Interfaces/IPluginManager.h"
 #include "Modules/ModuleManager.h"
 #if STASH_HAS_WEBBROWSER
-#include "SWebBrowser.h"
-#include "WebBrowserModule.h"
 #include "IWebBrowserSingleton.h"
 #include "IWebBrowserWindow.h"
-#include "IWebBrowserResourceLoader.h"
+#include "SWebBrowser.h"
+#include "WebBrowserModule.h"
 #endif
+#include "Styling/AppStyle.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
-#include "Widgets/Layout/SBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/SBoxPanel.h"
-#include "Widgets/Images/SImage.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
-#include "Styling/AppStyle.h"
-#include "Styling/CoreStyle.h"
+
 namespace
 {
-	FString ModeLabel(EStashPreviewPresentationMode Mode)
-	{
-		switch (Mode)
-		{
-		case EStashPreviewPresentationMode::Modal:   return TEXT("Modal");
-		case EStashPreviewPresentationMode::Browser: return TEXT("Browser");
-		default:                                     return TEXT("Card");
-		}
-	}
+	/** Dark card surface behind the drag handle and the bottom paint-through. */
+	const FLinearColor SheetShellColor(0.12f, 0.12f, 0.14f, 1.f);
+	const FLinearColor BrowserChromeColor(0.97f, 0.97f, 0.98f, 1.f);
+	constexpr float SheetCornerRadius = 12.f;
+	/** Page calls logged to the console by the injected scripts start with this. */
+	constexpr TCHAR ConsolePrefix[] = TEXT("__STASH_PREVIEW__:");
+	constexpr int32 ConsolePrefixLen = UE_ARRAY_COUNT(ConsolePrefix) - 1;
+
 	FString PlatformLabel(EStashPreviewPlatform Platform)
 	{
 		return Platform == EStashPreviewPlatform::Android ? TEXT("Android") : TEXT("iOS");
 	}
+
 	FString PresetOptionLabel(const FStashPreviewDeviceSpec& Spec)
 	{
 		return FString::Printf(TEXT("%s — %s"), *PlatformLabel(Spec.Platform), *Spec.DisplayName);
+	}
+
+	FText YesNo(bool bValue)
+	{
+		return FText::FromString(bValue ? TEXT("yes") : TEXT("no"));
+	}
+
+	/** Scanner text with the native default for empty values. */
+	FText ScannerText(const FString& Value, const TCHAR* Default)
+	{
+		return FText::FromString(Value.IsEmpty() ? FString(Default) : Value);
+	}
+
+	/** Host part of a URL, for the browser toolbar. */
+	FString UrlHost(const FString& Url)
+	{
+		FString Rest = Url;
+		int32 SchemeEnd = INDEX_NONE;
+		if (Rest.FindChar(TEXT(':'), SchemeEnd) && Rest.Mid(SchemeEnd, 3) == TEXT("://"))
+		{
+			Rest.RightChopInline(SchemeEnd + 3);
+		}
+		int32 PathStart = INDEX_NONE;
+		if (Rest.FindChar(TEXT('/'), PathStart))
+		{
+			Rest.LeftInline(PathStart);
+		}
+		return Rest;
+	}
+
+	/** Schemes the card web view loads itself; anything else is a deep link. */
+	bool IsWebSchemeUrl(const FString& Url)
+	{
+		static const TCHAR* const Schemes[] = { TEXT("http://"), TEXT("https://"), TEXT("about:"), TEXT("data:"), TEXT("blob:"), TEXT("file:"), TEXT("javascript:") };
+		for (const TCHAR* Scheme : Schemes)
+		{
+			if (Url.StartsWith(Scheme, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Page call for a stash-pay result deep link (any scheme), or empty. */
+	FString DeepLinkResultPath(const FString& Url)
+	{
+		if (Url.Contains(TEXT("stash-pay/success"), ESearchCase::IgnoreCase))
+		{
+			return TEXT("paymentSuccess");
+		}
+		if (Url.Contains(TEXT("stash-pay/failure"), ESearchCase::IgnoreCase))
+		{
+			return TEXT("paymentFailure");
+		}
+		if (Url.Contains(TEXT("stash-pay/cancel"), ESearchCase::IgnoreCase))
+		{
+			return TEXT("close");
+		}
+		return FString();
+	}
+
+	FString JsonString(const FString& Value)
+	{
+		FString Escaped = Value;
+		Escaped.ReplaceInline(TEXT("\\"), TEXT("\\\\"));
+		Escaped.ReplaceInline(TEXT("\""), TEXT("\\\""));
+		return FString::Printf(TEXT("\"%s\""), *Escaped);
+	}
+
+	/** Version of the Stash plugin, which equals the Stash Native version it embeds. */
+	FString StashSdkVersionJson()
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Stash"));
+		return Plugin.IsValid() ? JsonString(Plugin->GetDescriptor().VersionName) : FString(TEXT("null"));
 	}
 
 	// --- Device-chrome (notch) metrics ---------------------------------------------------------------
@@ -161,8 +235,12 @@ namespace
 		AdditionalHeaders.Add(TEXT("sec-ch-ua-mobile"), Service->IsPreviewMobile() ? TEXT("?1") : TEXT("?0"));
 		AdditionalHeaders.Add(TEXT("sec-ch-ua-platform"), FString::Printf(TEXT("\"%s\""), *Service->GetPreviewPlatformHint()));
 	}
+
+	/** CEF's net::ERR_ABORTED: a load replaced by another one or a cancelled navigation, not a network failure. */
+	constexpr int32 CefErrorAborted = -3;
 #endif
 }
+
 void SStashPreviewPanel::Construct(const FArguments& InArgs)
 {
 	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
@@ -212,43 +290,56 @@ void SStashPreviewPanel::Construct(const FArguments& InArgs)
 	];
 	RefreshFromSession();
 }
+
 SStashPreviewPanel::~SStashPreviewPanel()
 {
-	// Symmetric with RegisterPreviewPanel in Construct. The service prunes stale weak refs on its own, but
-	// unregistering here keeps its panel list tidy. Passing an empty ptr removes the now-expired weak entry
-	// (this instance) without needing a shared ref to a destructing object.
+	// Symmetric with RegisterPreviewPanel in Construct. Passing an empty pointer removes the now-expired
+	// weak entry (this instance) without a shared ref to a destructing object.
 	FStashEditorPreviewService::Get()->UnregisterPreviewPanel(nullptr);
 }
+
 void SStashPreviewPanel::RefreshFromSession()
 {
 	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (Session.bIsOpen && Session.bForcePortraitLayout)
+
+	if (Session.Serial != LastSessionSerial)
 	{
-		// A real device only flashes when it was actually landscape before the forced rotation — whether
-		// that came from the manual toggle (bDeviceLandscape) or a native landscape lock
-		// (bLandscapeLockWhenCardClosed). The episode latch keeps it a one-shot per rotation.
-		const bool bWasLandscape = bDeviceLandscape || Session.bLandscapeLockWhenCardClosed;
-		if (bWasLandscape && !bForcePortraitEpisodeActive)
+		// New presentation: start from the resting card and fresh web views.
+		LastSessionSerial = Session.Serial;
+		bCardExpanded = false;
+		CardDragContentHeight = 0.f;
+		bAutoExpandedForKeyboard = false;
+		CardWebBrowser.Reset();
+		CardBrowserWindow.Reset();
+		BrowserWebBrowser.Reset();
+		LastCardUrl.Reset();
+		LastBrowserUrl.Reset();
+	}
+
+	if (IsPortraitCardApplied())
+	{
+		// A real device only flashes when the game was landscape before the portrait card. The latch keeps
+		// it one flash per card.
+		if (!bPortraitEpisodeActive)
 		{
-			bForcePortraitEpisodeActive = true;
+			bPortraitEpisodeActive = true;
 			if (bDeviceLandscape)
 			{
-				// Only the manual toggle needs restoring; the landscape lock restores itself when the card closes.
 				bRestoreLandscapeAfterSession = true;
 				bDeviceLandscape = false;
-			}
-			if (IsAndroidPreset() && Session.BackdropBytes.Num() == 0)
-			{
-				// Without a backdrop bitmap the real Android rotation flashes white.
-				BackdropFlashRemaining = BackdropFlashSeconds;
-				bShowBackdropFlashHint = true;
+				if (IsAndroidPreset() && Session.BackdropBytes.Num() == 0)
+				{
+					// Without a backdrop bitmap the real Android rotation flashes white.
+					BackdropFlashRemaining = BackdropFlashSeconds;
+					bShowBackdropFlashHint = true;
+				}
 			}
 		}
 	}
 	else
 	{
-		// Not in a forced-portrait card: clear the latch so a later rotation can flash again.
-		bForcePortraitEpisodeActive = false;
+		bPortraitEpisodeActive = false;
+		// A browser opened from a portrait card keeps portrait until it closes, as on iOS.
 		if (!Session.bIsOpen)
 		{
 			if (bRestoreLandscapeAfterSession)
@@ -267,79 +358,76 @@ void SStashPreviewPanel::RefreshFromSession()
 	const bool bKeyboardNowVisible = Session.bIsOpen && Session.bKeyboardVisible;
 	if (bKeyboardNowVisible && !bLastKeyboardVisible)
 	{
-		// Real sheets rise so the focused field clears the keyboard — raise the drawer card too.
-		if (IsCardPresentation() && ComputeCardBaseLayout().bCardBottomDrawer
-			&& IsCardExpandDragEnabled() && !bCardExpandedToMax && CardDragHeightOverride <= 0.f)
+		// Native expands the card while the keyboard is up.
+		if (Session.IsCardOpen() && !bCardExpanded && CardDragContentHeight <= 0.f && ComputeSheetGeometry().CanExpand())
 		{
 			bAutoExpandedForKeyboard = true;
-			ApplyCardSheetExpandedState(true);
+			ApplyCardExpandedState(true);
 		}
 #if STASH_HAS_WEBBROWSER
-		if (WebBrowser.IsValid())
+		// Keep the focused field visible above the keyboard, as WKWebView and Chrome do.
+		const TSharedPtr<SWebBrowser> FocusedBrowser = Session.IsBrowserSurfaceOpen() ? BrowserWebBrowser : CardWebBrowser;
+		if (FocusedBrowser.IsValid())
 		{
-			// Mirror WKWebView/Chrome: keep the focused field visible above the keyboard.
-			WebBrowser->ExecuteJavascript(TEXT("setTimeout(function(){var el=document.activeElement;if(el&&el.scrollIntoView){try{el.scrollIntoView({block:'nearest'});}catch(e){}}},50);"));
+			FocusedBrowser->ExecuteJavascript(TEXT("setTimeout(function(){var el=document.activeElement;if(el&&el.scrollIntoView){try{el.scrollIntoView({block:'nearest'});}catch(e){}}},50);"));
 		}
 #endif
 	}
 	else if (!bKeyboardNowVisible && bLastKeyboardVisible && bAutoExpandedForKeyboard)
 	{
-		// Collapse back only if the keyboard was what expanded the card.
 		bAutoExpandedForKeyboard = false;
-		if (IsCardPresentation())
+		if (Session.IsCardOpen())
 		{
-			ApplyCardSheetExpandedState(false);
+			ApplyCardExpandedState(false);
 		}
 	}
 	if (bKeyboardNowVisible != bLastKeyboardVisible)
 	{
-		LastSyncedViewportSize = FVector2D::ZeroVector;
+		LastSyncedCardViewport = FVector2D::ZeroVector;
+		LastSyncedBrowserViewport = FVector2D::ZeroVector;
 	}
 	bLastKeyboardVisible = bKeyboardNowVisible;
 
-	const EStashPreviewPresentationMode PreviousMode = LastPresentationMode;
-	if (Session.bIsOpen
-		&& Session.PresentationMode == EStashPreviewPresentationMode::Card
-		&& (PreviousMode != EStashPreviewPresentationMode::Card || LastLoadedUrl != Session.CurrentUrl))
+	if (Session.IsCardOpen())
 	{
-		bCardExpandedToMax = false;
-		CardDragHeightOverride = 0.f;
-	}
-	RebuildPreviewChrome();
-	if (Session.bIsOpen && !Session.CurrentUrl.IsEmpty())
-	{
-		if (PreviousMode != Session.PresentationMode)
-		{
-			LastSyncedViewportSize = FVector2D::ZeroVector;
-		}
-		// EnsureBrowserForUrl arms the load-failure timer only when it actually kicks off a load, so a
-		// mid-load session refresh (keyboard toggle, simulate button) no longer postpones NotifyLoadError.
-		EnsureBrowserForUrl(Session.CurrentUrl);
+		EnsureCardBrowser(Session.CurrentUrl);
 	}
 	else
 	{
 		NetworkTimeoutRemaining = -1.f;
-		LastLoadedUrl.Reset();
-		LastSyncedViewportSize = FVector2D::ZeroVector;
-		LastPresentationMode = EStashPreviewPresentationMode::Card;
-		if (WebBrowser.IsValid())
-		{
-			WebBrowser.Reset();
-		}
+		LastCardUrl.Reset();
+		LastSyncedCardViewport = FVector2D::ZeroVector;
+		CardWebBrowser.Reset();
+		CardBrowserWindow.Reset();
 		if (CardWebContentBox.IsValid())
 		{
-			CardWebContentBox->SetContent(SNew(SBox));
-		}
-		if (ModalWebContentBox.IsValid())
-		{
-			ModalWebContentBox->SetContent(SNew(SBox));
+			CardWebContentBox->SetContent(SNullWidget::NullWidget);
 		}
 	}
+
+	if (Session.IsBrowserSurfaceOpen())
+	{
+		EnsureBrowserSurface(Session.bOverlayBrowserOpen ? Session.OverlayBrowserUrl : Session.CurrentUrl);
+	}
+	else
+	{
+		LastBrowserUrl.Reset();
+		LastSyncedBrowserViewport = FVector2D::ZeroVector;
+		BrowserWebBrowser.Reset();
+		if (BrowserWebContentBox.IsValid())
+		{
+			BrowserWebContentBox->SetContent(SNullWidget::NullWidget);
+		}
+	}
+
+	RebuildPreviewChrome();
 }
+
 const FStashPreviewDeviceSpec& SStashPreviewPanel::GetSelectedDeviceSpec() const
 {
 	return CachedDeviceSpec;
 }
+
 void SStashPreviewPanel::RefreshCachedDeviceSpec()
 {
 	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
@@ -349,36 +437,40 @@ void SStashPreviewPanel::RefreshCachedDeviceSpec()
 		Settings ? Settings->CustomDeviceWidth : 390.f,
 		Settings ? Settings->CustomDeviceHeight : 844.f);
 }
+
 bool SStashPreviewPanel::IsTabletDevice() const
 {
 	return GetSelectedDeviceSpec().bTablet;
 }
+
 bool SStashPreviewPanel::IsAndroidPreset() const
 {
 	return GetSelectedDeviceSpec().Platform == EStashPreviewPlatform::Android;
 }
+
 bool SStashPreviewPanel::IsDeviceChromeEnabled() const
 {
 	const UStashEditorSettings* Settings = GetDefault<UStashEditorSettings>();
 	return Settings && Settings->bShowDeviceChrome;
 }
+
 FMargin SStashPreviewPanel::GetEffectiveInsets() const
 {
 	return GetSelectedDeviceSpec().GetInsets(GetEffectiveLandscape());
 }
+
 bool SStashPreviewPanel::IsStatusContentLight() const
 {
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	// Card/modal draw the status bar over the dim overlay (dark). Browser is full-bleed over the
-	// checkout page, which is light in practice — so status glyphs must go dark to stay legible.
-	return Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Browser;
+	return FStashEditorPreviewService::Get()->GetSession().IsBrowserSurfaceOpen();
 }
+
 FLinearColor SStashPreviewPanel::GetStatusGlyphColor() const
 {
 	return IsStatusContentLight()
 		? FLinearColor(0.05f, 0.05f, 0.06f, 1.f)
 		: FLinearColor::White;
 }
+
 float SStashPreviewPanel::GetStatusCutoutWidth() const
 {
 	if (GetEffectiveLandscape())
@@ -388,288 +480,169 @@ float SStashPreviewPanel::GetStatusCutoutWidth() const
 	}
 	return ResolveNotchDims(GetSelectedDeviceSpec().NotchType, GetSelectedDeviceSize(), false).Width;
 }
+
 bool SStashPreviewPanel::ShouldShowCellular() const
 {
 	// Tablets are treated as wifi-only (no cellular glyph).
 	return !GetSelectedDeviceSpec().bTablet;
 }
+
 float SStashPreviewPanel::GetKeyboardHeight() const
 {
-	const FStashPreviewDeviceSpec Spec = GetSelectedDeviceSpec();
+	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
 	const bool bLandscape = GetEffectiveLandscape();
-	const float SpecHeight = Spec.GetKeyboardHeight(bLandscape);
 	// Never let the keyboard swallow more than half the (short) landscape screen.
-	const float Cap = Spec.GetSize(bLandscape).Y * 0.5f;
-	return FMath::Min(SpecHeight, Cap);
+	return FMath::Min(Spec.GetKeyboardHeight(bLandscape), static_cast<float>(Spec.GetSize(bLandscape).Y) * 0.5f);
 }
+
+bool SStashPreviewPanel::IsPortraitCardApplied() const
+{
+	// Native applies the portrait preference on phones and ignores it on tablets.
+	return FStashEditorPreviewService::Get()->GetSession().WantsPortraitCard() && !IsTabletDevice();
+}
+
 bool SStashPreviewPanel::GetEffectiveLandscape() const
 {
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (Session.bIsOpen && Session.bForcePortraitLayout)
-	{
-		return false;
-	}
-	if (Session.bLandscapeLockWhenCardClosed)
-	{
-		// Native landscape lock keeps the game landscape-only except while a force-portrait card is presented.
-		return true;
-	}
-	return bDeviceLandscape;
+	return IsPortraitCardApplied() ? false : bDeviceLandscape;
 }
-bool SStashPreviewPanel::IsCardDragDismissEnabled() const
+
+bool SStashPreviewPanel::IsSheetPresentation() const
 {
 	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	return Session.bIsOpen
-		&& Session.PresentationMode == EStashPreviewPresentationMode::Card
-		&& !Session.bIsPurchaseProcessing;
+	return Session.IsCardOpen() || Session.IsScannerOpen();
+}
+
+bool SStashPreviewPanel::IsCardDragDismissEnabled() const
+{
+	return IsSheetPresentation() && FStashEditorPreviewService::Get()->GetSession().AllowsUserDismiss();
 }
 
 bool SStashPreviewPanel::IsCardExpandDragEnabled() const
 {
-	if (!IsCardDragDismissEnabled())
+	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
+	if (!Session.IsCardOpen() || Session.bLocked)
 	{
 		return false;
 	}
-	return ComputeCardBaseLayout().bCardBottomDrawer;
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	return Geometry.bBottomAttached && Geometry.CanExpand();
 }
 
-FStashPreviewSheetLayout SStashPreviewPanel::ComputeCardBaseLayout() const
+FStashPreviewCardGeometry SStashPreviewPanel::ComputeSheetGeometry() const
 {
 	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	return StashPreviewComputeCardLayout(
-		Session.CardConfig,
-		GetSelectedDeviceSpec(),
-		GetEffectiveLandscape());
+	const bool bCard = Session.IsCardOpen();
+	// The scanner uses the card frame with the default sizes.
+	return StashPreviewComputeCardGeometry(
+		bCard ? Session.CardConfig : FStashCardConfig(),
+		GetSelectedDeviceSize(),
+		GetEffectiveInsets(),
+		DragHandleChromeHeight,
+		Session.bKeyboardVisible ? GetKeyboardHeight() : 0.f,
+		bCard && bCardExpanded,
+		bCard ? CardDragContentHeight : 0.f);
 }
 
-float SStashPreviewPanel::GetCardMaxExpandedHeight() const
+FMargin SStashPreviewPanel::ComputeSheetPadding() const
 {
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
 	const FVector2D DeviceSize = GetSelectedDeviceSize();
-	const FMargin Insets = GetEffectiveInsets();
-	// Native expand never rises into the status-bar / notch zone.
-	return FMath::Min(DeviceSize.Y * CardMaxExpandHeightRatio, DeviceSize.Y - Insets.Top);
-}
-bool SStashPreviewPanel::IsCardPresentation() const
-{
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	return Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Card;
-}
-
-bool SStashPreviewPanel::IsModalPresentation() const
-{
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	return Session.bIsOpen && Session.PresentationMode == EStashPreviewPresentationMode::Modal;
-}
-
-SBox* SStashPreviewPanel::GetActiveWebContentBox() const
-{
-	if (IsModalPresentation() && ModalWebContentBox.IsValid())
-	{
-		return ModalWebContentBox.Get();
-	}
-	if (CardWebContentBox.IsValid())
-	{
-		return CardWebContentBox.Get();
-	}
-	return nullptr;
-}
-
-FStashPreviewSheetLayout SStashPreviewPanel::ComputeCurrentLayout() const
-{
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (!Session.bIsOpen)
-	{
-		return FStashPreviewSheetLayout();
-	}
-
-	const FStashPreviewDeviceSpec Spec = GetSelectedDeviceSpec();
-	const bool bEffectiveLandscape = GetEffectiveLandscape();
-	const FVector2D DeviceSize = Spec.GetSize(bEffectiveLandscape);
-
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Browser)
-	{
-		FStashPreviewSheetLayout Layout;
-		Layout.Width = DeviceSize.X;
-		Layout.Height = DeviceSize.Y;
-		Layout.HAlign = HAlign_Fill;
-		Layout.VAlign = VAlign_Fill;
-		Layout.SafeArea = Spec.GetInsets(bEffectiveLandscape);
-		return Layout;
-	}
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Card)
-	{
-		FStashPreviewSheetLayout Layout = ComputeCardBaseLayout();
-		if (Layout.bCardBottomDrawer)
-		{
-			const float BaseHeight = Layout.Height;
-			const float MaxHeight = GetCardMaxExpandedHeight();
-			if (CardDragHeightOverride > 0.f)
-			{
-				Layout.Height = FMath::Clamp(CardDragHeightOverride, BaseHeight, MaxHeight);
-			}
-			else if (bCardExpandedToMax)
-			{
-				Layout.Height = MaxHeight;
-			}
-		}
-		return Layout;
-	}
-	return StashPreviewComputeModalLayout(Session.ModalConfig, Spec, bEffectiveLandscape);
-}
-
-FMargin SStashPreviewPanel::ComputeSheetPadding(const FStashPreviewSheetLayout& Layout) const
-{
-	const FVector2D DeviceSize = GetSelectedDeviceSize();
-	const float DeviceW = DeviceSize.X;
-	const float DeviceH = DeviceSize.Y;
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	const FMargin Insets = Layout.SafeArea;
-	FMargin Padding(0.f);
-
-	if (Layout.VAlign == VAlign_Fill && Layout.HAlign == HAlign_Fill)
-	{
-		// Browser: full bleed; the keyboard shrinks it from the bottom (adjustResize / visualViewport).
-		if (Session.bKeyboardVisible)
-		{
-			// GetKeyboardHeight already caps at half the screen, so no extra cap is needed here.
-			Padding.Bottom = GetKeyboardHeight();
-		}
-		return Padding;
-	}
-	if (Layout.VAlign == VAlign_Bottom)
-	{
-		Padding.Top = FMath::Max(0.f, DeviceH - Layout.Height);
-	}
-	else if (Layout.VAlign == VAlign_Center)
-	{
-		const float SafeH = FMath::Max(0.f, DeviceH - Insets.Top - Insets.Bottom);
-		float Top = Insets.Top + FMath::Max(0.f, (SafeH - Layout.Height) * 0.5f);
-		float Bottom = FMath::Max(0.f, DeviceH - Top - Layout.Height);
-		if (Session.bKeyboardVisible)
-		{
-			// Centered sheets (modal / tablet card) shift up so the keyboard doesn't cover them.
-			const float KeyboardTop = DeviceH - GetKeyboardHeight();
-			const float Overlap = (Top + Layout.Height) - (KeyboardTop - 8.f);
-			if (Overlap > 0.f)
-			{
-				const float MinTop = Insets.Top + 4.f;
-				const float Shift = FMath::Min(Overlap, FMath::Max(0.f, Top - MinTop));
-				Top -= Shift;
-				Bottom += Shift;
-			}
-		}
-		Padding.Top = Top;
-		Padding.Bottom = Bottom;
-	}
-	if (Layout.HAlign == HAlign_Center)
-	{
-		const float SafeW = FMath::Max(0.f, DeviceW - Insets.Left - Insets.Right);
-		if (Layout.Width <= SafeW)
-		{
-			Padding.Left = Insets.Left + FMath::Max(0.f, (SafeW - Layout.Width) * 0.5f);
-			Padding.Right = FMath::Max(0.f, DeviceW - Padding.Left - Layout.Width);
-		}
-		else
-		{
-			// Sheet wider than the safe area (e.g. full-width drawer): center on the full screen.
-			const float HorizontalInset = FMath::Max(0.f, (DeviceW - Layout.Width) * 0.5f);
-			Padding.Left = HorizontalInset;
-			Padding.Right = HorizontalInset;
-		}
-	}
-	return Padding;
+	return FMargin(
+		static_cast<float>(Geometry.Position.X),
+		static_cast<float>(Geometry.Position.Y),
+		FMath::Max(0.f, static_cast<float>(DeviceSize.X - Geometry.Position.X - Geometry.Size.X)),
+		FMath::Max(0.f, static_cast<float>(DeviceSize.Y - Geometry.Position.Y - Geometry.Size.Y)));
 }
 
 float SStashPreviewPanel::GetWebContentBottomInset() const
 {
-	if (!IsCardPresentation())
-	{
-		return 0.f;
-	}
-	const FStashPreviewSheetLayout Layout = ComputeCurrentLayout();
-	if (!Layout.bCardBottomDrawer)
-	{
-		return 0.f;
-	}
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	// Sheet background extends into the home-indicator / gesture zone; web content stays above it.
-	float Inset = Layout.SafeArea.Bottom;
-	if (Session.bKeyboardVisible)
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	float Inset = Geometry.BottomPaintThrough;
+	if (Geometry.bBottomAttached && FStashEditorPreviewService::Get()->GetSession().bKeyboardVisible)
 	{
 		Inset = FMath::Max(Inset, GetKeyboardHeight());
 	}
-	const float MaxInset = FMath::Max(0.f, Layout.Height - DragHandleChromeHeight - 40.f);
+	// Leave some content visible above a tall keyboard.
+	const float MaxInset = FMath::Max(0.f, static_cast<float>(Geometry.Size.Y) - DragHandleChromeHeight - 40.f);
 	return FMath::Min(Inset, MaxInset);
 }
 
-FVector2D SStashPreviewPanel::GetWebViewportSize() const
+FVector2D SStashPreviewPanel::GetCardWebViewportSize() const
 {
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (!Session.bIsOpen)
+	if (!FStashEditorPreviewService::Get()->GetSession().IsCardOpen())
 	{
 		return FVector2D::ZeroVector;
 	}
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Browser)
-	{
-		FVector2D Size = GetSelectedDeviceSize();
-		if (Session.bKeyboardVisible)
-		{
-			// GetKeyboardHeight already caps at half the screen height.
-			Size.Y = FMath::Max(1.f, Size.Y - GetKeyboardHeight());
-		}
-		return Size;
-	}
-	const FStashPreviewSheetLayout Layout = ComputeCurrentLayout();
-	float WebW = Layout.Width;
-	float WebH = Layout.Height;
-	if (Layout.bShowDragHandle
-		&& Session.PresentationMode == EStashPreviewPresentationMode::Card)
-	{
-		WebH = FMath::Max(1.f, WebH - DragHandleChromeHeight);
-	}
-	if (Layout.bCardBottomDrawer)
-	{
-		WebH = FMath::Max(1.f, WebH - GetWebContentBottomInset());
-	}
-	return FVector2D(WebW, WebH);
-}
-FReply SStashPreviewPanel::OnDimOverlayClicked()
-{
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (Session.bKeyboardVisible)
-	{
-		// Tapping outside an input dismisses the keyboard first, like on device.
-		FStashEditorPreviewService::Get()->SetKeyboardVisible(false, FString());
-		return FReply::Handled();
-	}
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Modal
-		&& Session.bAllowDismiss
-		&& !Session.bIsPurchaseProcessing)
-	{
-		FStashEditorPreviewService::Get()->SimulateDismiss();
-	}
-	return FReply::Handled();
-}
-void SStashPreviewPanel::HandleDragDismiss()
-{
-	FStashEditorPreviewService::Get()->SimulateDismiss();
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	return FVector2D(
+		Geometry.Size.X,
+		FMath::Max(1.f, static_cast<float>(Geometry.Size.Y) - DragHandleChromeHeight - GetWebContentBottomInset()));
 }
 
-void SStashPreviewPanel::SetCardSheetExpanded(bool bExpanded)
+FVector2D SStashPreviewPanel::GetBrowserWebViewportSize() const
 {
-	if (!IsCardExpandDragEnabled())
+	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
+	if (!Session.IsBrowserSurfaceOpen())
+	{
+		return FVector2D::ZeroVector;
+	}
+	FVector2D Size = GetSelectedDeviceSize();
+	float Height = static_cast<float>(Size.Y) - GetEffectiveInsets().Top - BrowserToolbarHeight;
+	if (Session.bKeyboardVisible)
+	{
+		Height -= GetKeyboardHeight();
+	}
+	Size.Y = FMath::Max(1.f, Height);
+	return Size;
+}
+
+// --- Player input -------------------------------------------------------------------------------------
+
+FReply SStashPreviewPanel::OnDimOverlayClicked()
+{
+	const TSharedRef<FStashEditorPreviewService> Service = FStashEditorPreviewService::Get();
+	if (Service->GetSession().bKeyboardVisible)
+	{
+		// Tapping outside an input dismisses the keyboard first, like on device.
+		Service->SetKeyboardVisible(false, FString());
+		return FReply::Handled();
+	}
+	Service->HandleUserDismiss();
+	return FReply::Handled();
+}
+
+FReply SStashPreviewPanel::OnBrowserCloseClicked()
+{
+	FStashEditorPreviewService::Get()->HandleBrowserCloseButton();
+	return FReply::Handled();
+}
+
+void SStashPreviewPanel::HandleDragDismiss()
+{
+	FStashEditorPreviewService::Get()->HandleUserDismiss();
+}
+
+void SStashPreviewPanel::SetCardExpanded(bool bExpanded)
+{
+	if (!FStashEditorPreviewService::Get()->GetSession().IsCardOpen())
 	{
 		return;
 	}
-	ApplyCardSheetExpandedState(bExpanded);
+	// The page took over the card height.
+	bAutoExpandedForKeyboard = false;
+	ApplyCardExpandedState(bExpanded);
 }
 
-void SStashPreviewPanel::ApplyCardSheetExpandedState(bool bExpanded)
+void SStashPreviewPanel::ApplyCardExpandedState(bool bExpanded)
 {
-	bCardExpandedToMax = bExpanded;
-	CardDragHeightOverride = 0.f;
-	LastSyncedViewportSize = FVector2D::ZeroVector;
+	bCardExpanded = bExpanded;
+	CardDragContentHeight = 0.f;
+	InvalidateSheetLayout();
+}
 
+void SStashPreviewPanel::InvalidateSheetLayout()
+{
+	LastSyncedCardViewport = FVector2D::ZeroVector;
 	if (PreviewOverlay.IsValid())
 	{
 		PreviewOverlay->Invalidate(EInvalidateWidget::LayoutAndVolatility);
@@ -680,75 +653,61 @@ void SStashPreviewPanel::ApplyCardSheetExpandedState(bool bExpanded)
 	}
 }
 
-void SStashPreviewPanel::HandleCardSheetHeightDrag(float ProvisionalHeight)
+void SStashPreviewPanel::HandleCardSheetHeightDrag(float ProvisionalSurfaceHeight)
 {
-	const FStashPreviewSheetLayout BaseLayout = ComputeCardBaseLayout();
-	const float BaseHeight = BaseLayout.Height;
-	const float MaxHeight = GetCardMaxExpandedHeight();
-	const float ClampedHeight = FMath::Clamp(ProvisionalHeight, BaseHeight, MaxHeight);
-
-	CardDragHeightOverride = ClampedHeight;
-	bCardExpandedToMax = false;
-	LastSyncedViewportSize = FVector2D::ZeroVector;
-
-	if (PreviewOverlay.IsValid())
-	{
-		PreviewOverlay->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-	}
-	if (DraggableSheet.IsValid())
-	{
-		DraggableSheet->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-	}
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	const float ChromeHeight = static_cast<float>(Geometry.Size.Y) - Geometry.ContentHeight;
+	CardDragContentHeight = FMath::Clamp(ProvisionalSurfaceHeight - ChromeHeight, Geometry.RestingContentHeight, Geometry.ExpandedContentHeight);
+	InvalidateSheetLayout();
 }
 
-void SStashPreviewPanel::HandleCardSheetDragEnded(float FinalHeight, bool bDismissRequested)
+void SStashPreviewPanel::HandleCardSheetDragEnded(float FinalSurfaceHeight, bool bDismissRequested)
 {
 	if (bDismissRequested)
 	{
-		bCardExpandedToMax = false;
-		CardDragHeightOverride = 0.f;
+		bCardExpanded = false;
+		CardDragContentHeight = 0.f;
 		return;
 	}
-
-	const FStashPreviewSheetLayout BaseLayout = ComputeCardBaseLayout();
-	const float BaseHeight = BaseLayout.Height;
-	const float MaxHeight = GetCardMaxExpandedHeight();
-	const float SnapThreshold = BaseHeight + (MaxHeight - BaseHeight) * 0.5f;
-
-	ApplyCardSheetExpandedState(FinalHeight >= SnapThreshold);
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	const float ChromeHeight = static_cast<float>(Geometry.Size.Y) - Geometry.ContentHeight;
+	const float SnapThreshold = Geometry.RestingContentHeight + (Geometry.ExpandedContentHeight - Geometry.RestingContentHeight) * 0.5f;
+	ApplyCardExpandedState(FinalSurfaceHeight - ChromeHeight >= SnapThreshold);
 }
+
 void SStashPreviewPanel::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
 	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
-	// Resolve the device spec once per frame instead of in every attribute lambda (dozens of
-	// struct-with-FString constructions + catalog scans per layout/paint pass). Refreshing here keeps
+	// Resolve the device spec once per frame instead of in every attribute lambda. Refreshing here keeps
 	// live Project Settings edits (Custom device dimensions) reflecting with at most one frame of latency.
 	RefreshCachedDeviceSpec();
 	if (CachedDeviceSpec.Platform != LastSyncedActivePlatform)
 	{
 		// Editing the Custom device platform must also update behavior that reads Session.ActivePlatform
-		// (CloseBrowser / backdrop / keep-alive), not just the live chrome. Guarded so it fires only on change.
+		// (Close Browser, backdrop, keep-alive), not just the live chrome.
 		LastSyncedActivePlatform = CachedDeviceSpec.Platform;
 		FStashEditorPreviewService::Get()->SetActivePlatform(CachedDeviceSpec.Platform);
 	}
 	if (CachedDeviceSpec.UserAgent != LastPushedUserAgent)
 	{
-		// Live Project Settings edits (Custom platform / size crossing the tablet threshold) change the
+		// Live Project Settings edits (Custom platform, or a size crossing the tablet threshold) change the
 		// emulated user-agent; push it and reload so the page re-fetches with the new platform identity.
-		// Compared against this panel's own last-pushed UA (not the service-global) so two panels with
-		// different presets can't ping-pong reloads by each "correcting" the shared value every frame.
 		PushDeviceEmulation(true);
 	}
 
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (Session.bIsOpen && NetworkTimeoutRemaining >= 0.f)
+	const TSharedRef<FStashEditorPreviewService> Service = FStashEditorPreviewService::Get();
+	if (Service->GetSession().IsCardOpen() && NetworkTimeoutRemaining >= 0.f)
 	{
 		NetworkTimeoutRemaining -= InDeltaTime;
-		if (NetworkTimeoutRemaining <= 0.f && !Session.bPageLoadedFired)
+		if (NetworkTimeoutRemaining <= 0.f)
 		{
 			NetworkTimeoutRemaining = -1.f;
-			FStashEditorPreviewService::Get()->NotifyLoadError();
+			if (!Service->GetSession().bPageLoadedFired)
+			{
+				UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Checkout did not load within %.0f s"), LoadTimeoutSeconds);
+				Service->NotifyLoadFailed();
+			}
 		}
 	}
 	if (BackdropFlashRemaining > 0.f)
@@ -760,21 +719,30 @@ void SStashPreviewPanel::Tick(const FGeometry& AllottedGeometry, const double In
 		}
 	}
 #if STASH_HAS_WEBBROWSER
-	if (Session.bIsOpen && WebBrowser.IsValid())
+	if (CardWebBrowser.IsValid() && CardWebContentBox.IsValid())
 	{
-		if (SBox* ActiveWebBox = GetActiveWebContentBox())
+		const FVector2D TargetSize = GetCardWebViewportSize();
+		if (!TargetSize.Equals(LastSyncedCardViewport, 1.f))
 		{
-			const FVector2D TargetSize = GetWebViewportSize();
-			if (!TargetSize.Equals(LastSyncedViewportSize, 1.f))
-			{
-				LastSyncedViewportSize = TargetSize;
-				ActiveWebBox->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-				WebBrowser->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-			}
+			LastSyncedCardViewport = TargetSize;
+			CardWebContentBox->Invalidate(EInvalidateWidget::LayoutAndVolatility);
+			CardWebBrowser->Invalidate(EInvalidateWidget::LayoutAndVolatility);
+			PushTelemetryState();
+		}
+	}
+	if (BrowserWebBrowser.IsValid() && BrowserWebContentBox.IsValid())
+	{
+		const FVector2D TargetSize = GetBrowserWebViewportSize();
+		if (!TargetSize.Equals(LastSyncedBrowserViewport, 1.f))
+		{
+			LastSyncedBrowserViewport = TargetSize;
+			BrowserWebContentBox->Invalidate(EInvalidateWidget::LayoutAndVolatility);
+			BrowserWebBrowser->Invalidate(EInvalidateWidget::LayoutAndVolatility);
 		}
 	}
 #endif
 }
+
 FReply SStashPreviewPanel::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
 {
 	if (InKeyEvent.GetKey() == EKeys::Escape && IsAndroidPreset())
@@ -784,10 +752,12 @@ FReply SStashPreviewPanel::OnKeyDown(const FGeometry& MyGeometry, const FKeyEven
 	}
 	return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 }
+
 FVector2D SStashPreviewPanel::GetSelectedDeviceSize() const
 {
 	return GetSelectedDeviceSpec().GetSize(GetEffectiveLandscape());
 }
+
 FVector2D SStashPreviewPanel::GetDeviceFrameSize() const
 {
 	FVector2D Size = GetSelectedDeviceSize();
@@ -798,61 +768,89 @@ FVector2D SStashPreviewPanel::GetDeviceFrameSize() const
 	}
 	return Size;
 }
+
+// --- Controls -----------------------------------------------------------------------------------------
+
 FReply SStashPreviewPanel::OnReloadClicked()
 {
+#if STASH_HAS_WEBBROWSER
 	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (Session.bIsOpen && WebBrowser.IsValid())
+	if (Session.IsBrowserSurfaceOpen() && BrowserWebBrowser.IsValid())
 	{
-		StartLoad(Session.CurrentUrl);
+		BrowserWebBrowser->Reload();
+	}
+	else if (Session.IsCardOpen() && CardWebBrowser.IsValid())
+	{
+		StartCardLoad(Session.CurrentUrl);
+	}
+#endif
+	return FReply::Handled();
+}
+
+FReply SStashPreviewPanel::OnDismissClicked()
+{
+	const TSharedRef<FStashEditorPreviewService> Service = FStashEditorPreviewService::Get();
+	if (Service->GetSession().IsBrowserSurfaceOpen())
+	{
+		Service->HandleBrowserCloseButton();
+	}
+	else
+	{
+		Service->HandleUserDismiss();
 	}
 	return FReply::Handled();
 }
-FReply SStashPreviewPanel::OnDismissClicked()
-{
-	FStashEditorPreviewService::Get()->SimulateDismiss();
-	return FReply::Handled();
-}
+
 FReply SStashPreviewPanel::OnAndroidBackClicked()
 {
 	FStashEditorPreviewService::Get()->HandleAndroidBack();
 	return FReply::Handled();
 }
+
 FReply SStashPreviewPanel::OnToggleKeyboardClicked()
 {
 	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
 	FStashEditorPreviewService::Get()->SetKeyboardVisible(!Session.bKeyboardVisible, TEXT("text"));
 	return FReply::Handled();
 }
+
 FReply SStashPreviewPanel::OnSimulateSuccessClicked()
 {
-	FStashEditorPreviewService::Get()->SimulatePaymentSuccess();
+	FStashEditorPreviewService::Get()->HandlePaymentSuccess(SimulatedOrder);
 	return FReply::Handled();
 }
+
 FReply SStashPreviewPanel::OnSimulateFailureClicked()
 {
-	FStashEditorPreviewService::Get()->SimulatePaymentFailure();
+	FStashEditorPreviewService::Get()->HandlePaymentFailure();
 	return FReply::Handled();
 }
-FReply SStashPreviewPanel::OnSimulateProcessingClicked()
+
+FReply SStashPreviewPanel::OnToggleLockClicked()
 {
-	FStashEditorPreviewService::Get()->SimulatePurchaseProcessing();
+	const TSharedRef<FStashEditorPreviewService> Service = FStashEditorPreviewService::Get();
+	Service->SetLocked(!Service->GetSession().bLocked);
 	return FReply::Handled();
 }
-FReply SStashPreviewPanel::OnSimulateProcessingCompletedClicked()
+
+FReply SStashPreviewPanel::OnSimulateNetworkErrorClicked()
 {
-	FStashEditorPreviewService::Get()->SimulateProcessingCompleted();
+	FStashEditorPreviewService::Get()->SimulateNetworkError();
 	return FReply::Handled();
 }
-FReply SStashPreviewPanel::OnSimulateDismissClicked()
+
+FReply SStashPreviewPanel::OnSimulateScanClicked()
 {
-	FStashEditorPreviewService::Get()->SimulateDismiss();
+	FStashEditorPreviewService::Get()->SimulateQrCodeScan(SimulatedQrPayload);
 	return FReply::Handled();
 }
-FReply SStashPreviewPanel::OnSimulateOptInClicked()
+
+FReply SStashPreviewPanel::OnSimulateCameraDeniedClicked()
 {
-	FStashEditorPreviewService::Get()->SimulateOptInResponse(TEXT("stash_pay"));
+	FStashEditorPreviewService::Get()->SimulateCameraPermissionDenied();
 	return FReply::Handled();
 }
+
 void SStashPreviewPanel::OnDevicePresetChanged(TSharedPtr<FString> NewSelection, ESelectInfo::Type SelectInfo)
 {
 	if (!NewSelection.IsValid())
@@ -867,176 +865,19 @@ void SStashPreviewPanel::OnDevicePresetChanged(TSharedPtr<FString> NewSelection,
 	}
 	SelectedDevicePreset = NewSelection;
 	DevicePreset = PresetOrder[Index];
-	bCardExpandedToMax = false;
-	CardDragHeightOverride = 0.f;
+	bCardExpanded = false;
+	CardDragContentHeight = 0.f;
 	RebuildDeviceChromeBrushes();
 	LastSyncedActivePlatform = GetSelectedDeviceSpec().Platform;
 	FStashEditorPreviewService::Get()->SetActivePlatform(LastSyncedActivePlatform);
-	// New device → new mobile user-agent; reload so the checkout re-fetches with the new platform identity.
+	// New device, new mobile user-agent: reload so the checkout re-fetches with the new platform identity.
 	PushDeviceEmulation(true);
 	RebuildPreviewChrome();
 }
-// --- Browser hosting & callback plumbing -------------------------------------------------------------
-void SStashPreviewPanel::HandlePreviewSchemeNavigation(const FString& Url, bool bRestoreAfterBlank)
-{
-	if (!Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
-	{
-		return;
-	}
 
-	FString Path;
-	FString Query;
-	if (StashPreviewCallbackUrl::ParsePreviewCallbackUrl(Url, Path, Query)
-		&& StashPreviewCallbackUrl::IsPassiveCallbackPath(Path))
-	{
-		// Console-only events (keyboard focus): dispatch without touching webview navigation.
-		FStashEditorPreviewService::Get()->DispatchPreviewCallbackUrl(Url);
-		return;
-	}
+// --- Web views and page calls -------------------------------------------------------------------------
 
-	if (!FStashEditorPreviewService::Get()->DispatchPreviewCallbackUrl(Url))
-	{
-		return;
-	}
-
-#if STASH_HAS_WEBBROWSER
-	// Only the OnLoadUrl scheme-handler path blanks the webview (it answers the request with an empty
-	// document), so it alone needs the checkout page restored. Console-message / blocked-navigation
-	// callbacks leave the page intact — reloading them would wipe in-page state and visibly flash.
-	if (bRestoreAfterBlank && WebBrowser.IsValid())
-	{
-		WebBrowser->StopLoad();
-		const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-		if (Session.bIsOpen && !LastLoadedUrl.IsEmpty())
-		{
-			StartLoad(LastLoadedUrl);
-		}
-		else if (WebBrowser->CanGoBack())
-		{
-			WebBrowser->GoBack();
-		}
-	}
-#endif
-}
-
-bool SStashPreviewPanel::HandlePreviewLoadUrl(const FString& Method, const FString& Url, FString& OutResponse)
-{
-	if (!Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
-	{
-		return false;
-	}
-
-	// This path answers the request with a blank document below, so ask for the checkout page to be restored.
-	HandlePreviewSchemeNavigation(Url, /*bRestoreAfterBlank*/ true);
-	OutResponse = TEXT("<!DOCTYPE html><html><body></body></html>");
-	return true;
-}
-
-void SStashPreviewPanel::HandlePreviewConsoleMessage(
-	const FString& Message,
-	const FString& Source,
-	int32 Line,
-	EWebBrowserConsoleLogSeverity Severity)
-{
-	static const FString ConsolePrefix = TEXT("__STASH_PREVIEW__:");
-	if (!Message.StartsWith(ConsolePrefix))
-	{
-		return;
-	}
-
-	const FString Payload = Message.Mid(ConsolePrefix.Len());
-	FString Path;
-	FString Query;
-	Payload.Split(TEXT("?"), &Path, &Query);
-	if (Path.IsEmpty())
-	{
-		Path = Payload;
-	}
-	if (Path.IsEmpty())
-	{
-		return;
-	}
-
-	HandlePreviewSchemeNavigation(StashPreviewCallbackUrl::BuildPreviewCallbackUrl(Path, Query));
-}
-
-void SStashPreviewPanel::HandleUrlChanged(const FText& InText)
-{
-	HandlePreviewSchemeNavigation(InText.ToString());
-}
-
-bool SStashPreviewPanel::HandleBeforePreviewNavigation(const FString& Url, const FWebNavigationRequest& Request)
-{
-	if (!Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
-	{
-		return false;
-	}
-
-	HandlePreviewSchemeNavigation(Url);
-	return true;
-}
-void SStashPreviewPanel::HandleLoadCompleted()
-{
-	NetworkTimeoutRemaining = -1.f;
-	InjectStashSdkScript();
-	FStashEditorPreviewService::Get()->NotifyLoadCompleted();
-}
-void SStashPreviewPanel::InjectStashSdkScript()
-{
-#if STASH_HAS_WEBBROWSER
-	if (WebBrowser.IsValid())
-	{
-		// navigator.* reflects CEF's (desktop) UA regardless of request headers, so also spoof it in JS
-		// for client-side platform checks. Runs post-load — a best-effort complement to the header UA.
-		const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
-		WebBrowser->ExecuteJavascript(StashPreviewJsBridge::GetNavigatorSpoofScript(
-			Spec.UserAgent,
-			!Spec.bTablet,
-			Spec.Platform == EStashPreviewPlatform::Android));
-		WebBrowser->ExecuteJavascript(StashPreviewJsBridge::GetInjectionScript());
-	}
-#endif
-}
-void SStashPreviewPanel::ArmLoadTimer()
-{
-	// Reset load-progress state and arm the failure timer for a load that is about to start. Called only
-	// when a load actually begins, so a session refresh mid-load can't keep postponing NotifyLoadError.
-	FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetMutableSession();
-	Session.LoadStartSeconds = FApp::GetCurrentTime();
-	Session.bPageLoadedFired = false;
-	NetworkTimeoutRemaining = LoadTimeoutSeconds;
-}
-void SStashPreviewPanel::StartLoad(const FString& Url)
-{
-#if STASH_HAS_WEBBROWSER
-	if (!WebBrowser.IsValid())
-	{
-		return;
-	}
-	ArmLoadTimer();
-	// Authoritative SDK injection happens in HandleLoadCompleted; no best-effort inject needed here.
-	WebBrowser->LoadURL(Url);
-#endif
-}
-void SStashPreviewPanel::PushDeviceEmulation(bool bReload)
-{
-	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
-	const FString PlatformHint = Spec.Platform == EStashPreviewPlatform::Android ? TEXT("Android") : TEXT("iOS");
-	FStashEditorPreviewService::Get()->SetPreviewDeviceEmulation(Spec.UserAgent, !Spec.bTablet, PlatformHint);
-	// Remember what THIS panel pushed so the per-Tick UA sync compares against its own state, not the global.
-	LastPushedUserAgent = Spec.UserAgent;
-#if STASH_HAS_WEBBROWSER
-	if (bReload && WebBrowser.IsValid())
-	{
-		const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-		if (Session.bIsOpen && !Session.CurrentUrl.IsEmpty())
-		{
-			StartLoad(Session.CurrentUrl);
-		}
-	}
-#endif
-}
-void SStashPreviewPanel::EnsureBrowserForUrl(const FString& Url)
+TSharedPtr<SWebBrowser> SStashPreviewPanel::CreateWebBrowser(const FString& Url, bool bCard)
 {
 #if STASH_HAS_WEBBROWSER
 	EnsureStashPreviewSchemeHandlerRegistered();
@@ -1044,88 +885,353 @@ void SStashPreviewPanel::EnsureBrowserForUrl(const FString& Url)
 	{
 		FModuleManager::Get().LoadModule(TEXT("WebBrowser"));
 	}
-	const bool bUrlChanged = (LastLoadedUrl != Url);
-	LastLoadedUrl = Url;
-	if (!WebBrowser.IsValid())
+	// Make sure the emulated UA is live before the window's first request goes out.
+	PushDeviceEmulation(false);
+
+	// Build the window inside a request context whose resource-load hook injects the mobile user-agent,
+	// so the page renders its per-platform experience.
+	TSharedPtr<IWebBrowserWindow> BrowserWindow;
+	if (IWebBrowserSingleton* Singleton = IWebBrowserModule::Get().GetSingleton())
 	{
-		// Make sure the emulated UA is live before the window's first request goes out.
-		PushDeviceEmulation(false);
+		FCreateBrowserWindowSettings WindowSettings;
+		WindowSettings.InitialURL = Url;
+		WindowSettings.bUseTransparency = false;
+		WindowSettings.BackgroundColor = FColor(255, 255, 255, 255);
+		FBrowserContextSettings ContextSettings(TEXT("StashPreviewMobileEmu"));
+		ContextSettings.OnBeforeContextResourceLoad =
+			FOnBeforeContextResourceLoadDelegate::CreateStatic(&StashPreviewInjectMobileHeaders);
+		WindowSettings.Context = ContextSettings;
+		BrowserWindow = Singleton->CreateBrowserWindow(WindowSettings);
+	}
 
-		// Build the window inside a request context whose resource-load hook injects the mobile
-		// user-agent, so the checkout page renders its true per-platform experience.
-		TSharedPtr<IWebBrowserWindow> BrowserWindow;
-		if (IWebBrowserSingleton* Singleton = IWebBrowserModule::Get().GetSingleton())
-		{
-			FCreateBrowserWindowSettings WindowSettings;
-			WindowSettings.InitialURL = Url;
-			WindowSettings.bUseTransparency = false;
-			WindowSettings.BackgroundColor = FColor(255, 255, 255, 255);
-			FBrowserContextSettings ContextSettings(TEXT("StashPreviewMobileEmu"));
-			ContextSettings.OnBeforeContextResourceLoad =
-				FOnBeforeContextResourceLoadDelegate::CreateStatic(&StashPreviewInjectMobileHeaders);
-			WindowSettings.Context = ContextSettings;
-			BrowserWindow = Singleton->CreateBrowserWindow(WindowSettings);
-		}
-
-		// If the window couldn't be created, SWebBrowser falls back to its own (global-context) window.
-		SAssignNew(WebBrowser, SWebBrowser, BrowserWindow)
+	// If the window could not be created, SWebBrowser falls back to its own (global-context) window.
+	if (bCard)
+	{
+		CardBrowserWindow = BrowserWindow;
+		return SNew(SWebBrowser, BrowserWindow)
 			.InitialURL(Url)
 			.ShowControls(false)
 			.ShowAddressBar(false)
 			.SupportsTransparency(false)
 			.UseSmoothResizing(true)
-			.ViewportSize_Lambda([this]() { return GetWebViewportSize(); })
-			.OnBeforeNavigation(this, &SStashPreviewPanel::HandleBeforePreviewNavigation)
-			.OnUrlChanged(this, &SStashPreviewPanel::HandleUrlChanged)
-			.OnLoadCompleted(this, &SStashPreviewPanel::HandleLoadCompleted)
-			.OnLoadUrl(this, &SStashPreviewPanel::HandlePreviewLoadUrl)
-			.OnConsoleMessage(this, &SStashPreviewPanel::HandlePreviewConsoleMessage);
-		// The InitialURL kicks off a load; arm the load-failure timer for it.
-		ArmLoadTimer();
+			.ViewportSize_Lambda([this]() { return GetCardWebViewportSize(); })
+			.OnBeforeNavigation(this, &SStashPreviewPanel::HandleCardBeforeNavigation)
+			.OnUrlChanged(this, &SStashPreviewPanel::HandleCardUrlChanged)
+			.OnLoadCompleted(this, &SStashPreviewPanel::HandleCardLoadCompleted)
+			.OnLoadError(this, &SStashPreviewPanel::HandleCardLoadError)
+			.OnLoadUrl(this, &SStashPreviewPanel::HandleCardLoadUrl)
+			.OnConsoleMessage(this, &SStashPreviewPanel::HandleCardConsoleMessage);
 	}
-	else if (bUrlChanged)
-	{
-		StartLoad(Url);
-	}
-	if (WebBrowser.IsValid())
-	{
-		if (SBox* ActiveWebBox = GetActiveWebContentBox())
-		{
-			// Detach the browser from the other host first: PrepareSession switches PresentationMode in place
-			// (e.g. OpenModal over an open card), so without this the one SWebBrowser would briefly be a child
-			// of two slots — breaking Slate's parent-pointer/invalidation assumptions.
-			SBox* InactiveWebBox = (ActiveWebBox == ModalWebContentBox.Get())
-				? CardWebContentBox.Get()
-				: ModalWebContentBox.Get();
-			if (InactiveWebBox && InactiveWebBox != ActiveWebBox)
-			{
-				InactiveWebBox->SetContent(SNullWidget::NullWidget);
-			}
-			ActiveWebBox->SetContent(WebBrowser.ToSharedRef());
-		}
-	}
+	return SNew(SWebBrowser, BrowserWindow)
+		.InitialURL(Url)
+		.ShowControls(false)
+		.ShowAddressBar(false)
+		.SupportsTransparency(false)
+		.UseSmoothResizing(true)
+		.ViewportSize_Lambda([this]() { return GetBrowserWebViewportSize(); })
+		.OnLoadCompleted(this, &SStashPreviewPanel::HandleBrowserLoadCompleted)
+		.OnConsoleMessage(this, &SStashPreviewPanel::HandleBrowserConsoleMessage);
 #else
-	LastLoadedUrl = Url;
+	return nullptr;
 #endif
 }
-FLinearColor SStashPreviewPanel::ParseBackgroundColor(const FString& HtmlHex) const
+
+void SStashPreviewPanel::EnsureCardBrowser(const FString& Url)
 {
-	// BackgroundColor is an HTML/CSS hex string, matching stash-native's convention: #RGB, #RRGGBB, or
-	// #RRGGBBAA — i.e. 8-digit values are RRGGBBAA (alpha last), NOT AARRGGBB. FColor::FromHex handles all
-	// three CSS forms; the value is authored in sRGB space, so decode to linear for Slate brushes.
-	const FLinearColor Fallback(0.12f, 0.12f, 0.14f, 1.f);
-	const FString Trimmed = HtmlHex.TrimStartAndEnd();
-	const FString Hex = Trimmed.StartsWith(TEXT("#")) ? Trimmed.Mid(1) : Trimmed;
-	if (Hex.Len() != 3 && Hex.Len() != 4 && Hex.Len() != 6 && Hex.Len() != 8)
+#if STASH_HAS_WEBBROWSER
+	if (!CardWebBrowser.IsValid())
 	{
-		return Fallback;
+		CardWebBrowser = CreateWebBrowser(Url, true);
+		LastCardUrl = Url;
+		// The initial URL starts loading; arm the load timeout for it.
+		NetworkTimeoutRemaining = LoadTimeoutSeconds;
+		FStashEditorPreviewService::Get()->NotifyLoadStarted();
+		if (CardWebContentBox.IsValid() && CardWebBrowser.IsValid())
+		{
+			CardWebContentBox->SetContent(CardWebBrowser.ToSharedRef());
+		}
 	}
-	return FLinearColor::FromSRGBColor(FColor::FromHex(Trimmed));
+	else if (LastCardUrl != Url)
+	{
+		StartCardLoad(Url);
+	}
+#endif
 }
-void SStashPreviewPanel::UpdateBackdropBrush(const FStashPreviewSession& Session)
+
+void SStashPreviewPanel::EnsureBrowserSurface(const FString& Url)
 {
+#if STASH_HAS_WEBBROWSER
+	if (!BrowserWebBrowser.IsValid())
+	{
+		BrowserWebBrowser = CreateWebBrowser(Url, false);
+		LastBrowserUrl = Url;
+		if (BrowserWebContentBox.IsValid() && BrowserWebBrowser.IsValid())
+		{
+			BrowserWebContentBox->SetContent(BrowserWebBrowser.ToSharedRef());
+		}
+	}
+	else if (LastBrowserUrl != Url)
+	{
+		LastBrowserUrl = Url;
+		BrowserWebBrowser->LoadURL(Url);
+	}
+#endif
+}
+
+void SStashPreviewPanel::StartCardLoad(const FString& Url)
+{
+#if STASH_HAS_WEBBROWSER
+	if (!CardWebBrowser.IsValid())
+	{
+		return;
+	}
+	LastCardUrl = Url;
+	NetworkTimeoutRemaining = LoadTimeoutSeconds;
+	FStashEditorPreviewService::Get()->NotifyLoadStarted();
+	CardWebBrowser->LoadURL(Url);
+#endif
+}
+
+void SStashPreviewPanel::PushDeviceEmulation(bool bReload)
+{
+	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
+	const FString PlatformHint = Spec.Platform == EStashPreviewPlatform::Android ? TEXT("Android") : TEXT("iOS");
+	FStashEditorPreviewService::Get()->SetPreviewDeviceEmulation(Spec.UserAgent, !Spec.bTablet, PlatformHint);
+	// Remember what this panel pushed so the per-Tick UA sync compares against its own state, not the global.
+	LastPushedUserAgent = Spec.UserAgent;
+#if STASH_HAS_WEBBROWSER
+	if (bReload)
+	{
+		const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
+		if (Session.IsCardOpen() && CardWebBrowser.IsValid())
+		{
+			StartCardLoad(Session.CurrentUrl);
+		}
+		if (Session.IsBrowserSurfaceOpen() && BrowserWebBrowser.IsValid())
+		{
+			BrowserWebBrowser->Reload();
+		}
+	}
+#endif
+}
+
+void SStashPreviewPanel::HandlePreviewSchemeNavigation(const FString& Url, bool bRestoreAfterBlank)
+{
+	if (!Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
+	{
+		return;
+	}
+	FStashEditorPreviewService::Get()->DispatchPreviewCallbackUrl(Url);
+
+#if STASH_HAS_WEBBROWSER
+	// Only the OnLoadUrl scheme-handler path blanks the webview (it answers the request with an empty
+	// document), so it alone needs the checkout page restored. Console-message and blocked-navigation
+	// calls leave the page intact; reloading them would wipe in-page state.
+	if (bRestoreAfterBlank && CardWebBrowser.IsValid())
+	{
+		CardWebBrowser->StopLoad();
+		if (FStashEditorPreviewService::Get()->GetSession().IsCardOpen() && !LastCardUrl.IsEmpty())
+		{
+			StartCardLoad(LastCardUrl);
+		}
+		else if (CardWebBrowser->CanGoBack())
+		{
+			CardWebBrowser->GoBack();
+		}
+	}
+#endif
+}
+
+bool SStashPreviewPanel::HandleCardBeforeNavigation(const FString& Url, const FWebNavigationRequest& Request)
+{
+	if (Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
+	{
+		HandlePreviewSchemeNavigation(Url);
+		return true;
+	}
+	if (IsWebSchemeUrl(Url) || !Request.bIsMainFrame)
+	{
+		return false;
+	}
+	// Deep links with a stash-pay result act like the matching window.stash_sdk call.
+	const FString ResultPath = DeepLinkResultPath(Url);
+	if (!ResultPath.IsEmpty())
+	{
+		FStashEditorPreviewService::Get()->DispatchPreviewCallbackUrl(StashPreviewCallbackUrl::BuildPreviewCallbackUrl(ResultPath));
+	}
+	else
+	{
+		// On device the OS opens other schemes and the card stays open; the editor does not hand them to the OS.
+		UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Deep link not opened in the editor preview: %s"), *Url);
+	}
+	return true;
+}
+
+bool SStashPreviewPanel::HandleCardLoadUrl(const FString& Method, const FString& Url, FString& OutResponse)
+{
+	if (!Url.StartsWith(StashPreviewJsBridge::SchemePrefix))
+	{
+		return false;
+	}
+	// This path answers the request with a blank document below, so ask for the checkout page to be restored.
+	HandlePreviewSchemeNavigation(Url, /*bRestoreAfterBlank*/ true);
+	OutResponse = TEXT("<!DOCTYPE html><html><body></body></html>");
+	return true;
+}
+
+void SStashPreviewPanel::HandleCardConsoleMessage(const FString& Message, const FString& Source, int32 Line, EWebBrowserConsoleLogSeverity Severity)
+{
+	if (!Message.StartsWith(ConsolePrefix))
+	{
+		return;
+	}
+	const FString Payload = Message.Mid(ConsolePrefixLen);
+	FString Path;
+	FString Query;
+	if (!Payload.Split(TEXT("?"), &Path, &Query))
+	{
+		Path = Payload;
+	}
+	if (!Path.IsEmpty())
+	{
+		HandlePreviewSchemeNavigation(StashPreviewCallbackUrl::BuildPreviewCallbackUrl(Path, Query));
+	}
+}
+
+void SStashPreviewPanel::HandleBrowserConsoleMessage(const FString& Message, const FString& Source, int32 Line, EWebBrowserConsoleLogSeverity Severity)
+{
+	if (!Message.StartsWith(ConsolePrefix))
+	{
+		return;
+	}
+	// The browser has no window.stash_sdk; it reports only keyboard focus.
+	const FString Payload = Message.Mid(ConsolePrefixLen);
+	FString Path;
+	FString Query;
+	if (!Payload.Split(TEXT("?"), &Path, &Query))
+	{
+		Path = Payload;
+	}
+	if (StashPreviewCallbackUrl::IsPassiveCallbackPath(Path))
+	{
+		FStashEditorPreviewService::Get()->DispatchPreviewCallbackUrl(StashPreviewCallbackUrl::BuildPreviewCallbackUrl(Path, Query));
+	}
+}
+
+void SStashPreviewPanel::HandleCardUrlChanged(const FText& InText)
+{
+	HandlePreviewSchemeNavigation(InText.ToString());
+}
+
+void SStashPreviewPanel::HandleCardLoadCompleted()
+{
+#if STASH_HAS_WEBBROWSER
+	NetworkTimeoutRemaining = -1.f;
+	if (CardWebBrowser.IsValid())
+	{
+		InjectPageScripts(*CardWebBrowser, true);
+		PushTelemetryState();
+	}
+	FStashEditorPreviewService::Get()->NotifyLoadCompleted();
+#endif
+}
+
+void SStashPreviewPanel::HandleCardLoadError()
+{
+#if STASH_HAS_WEBBROWSER
+	// A load replaced by Reload or a device change reports ERR_ABORTED; only real failures end checkout.
+	// Without the window (SWebBrowser created its own) the error code is unknown and the timeout applies.
+	if (!CardBrowserWindow.IsValid() || CardBrowserWindow->GetLoadError() == CefErrorAborted)
+	{
+		return;
+	}
+	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
+	if (!Session.IsCardOpen() || Session.bPageLoadedFired)
+	{
+		return;
+	}
+	UE_LOG(LogStashEditor, Log, TEXT("[StashPreview] Checkout failed to load (error %d)"), CardBrowserWindow->GetLoadError());
+	// Closing the card destroys this web view, so leave its callback first.
+	const uint32 Serial = Session.Serial;
+	AsyncTask(ENamedThreads::GameThread, [Serial]()
+	{
+		const TSharedRef<FStashEditorPreviewService> Service = FStashEditorPreviewService::Get();
+		if (Service->GetSession().Serial == Serial && !Service->GetSession().bPageLoadedFired)
+		{
+			Service->NotifyLoadFailed();
+		}
+	});
+#endif
+}
+
+void SStashPreviewPanel::HandleBrowserLoadCompleted()
+{
+#if STASH_HAS_WEBBROWSER
+	if (BrowserWebBrowser.IsValid())
+	{
+		InjectPageScripts(*BrowserWebBrowser, false);
+	}
+#endif
+}
+
+void SStashPreviewPanel::InjectPageScripts(SWebBrowser& Browser, bool bWithStashSdk)
+{
+#if STASH_HAS_WEBBROWSER
+	// navigator.* reflects CEF's desktop UA regardless of request headers, so also spoof it in JS for
+	// client-side platform checks. Runs after load, so it complements the header UA on a best-effort basis.
+	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
+	Browser.ExecuteJavascript(StashPreviewJsBridge::GetNavigatorSpoofScript(
+		Spec.UserAgent,
+		!Spec.bTablet,
+		Spec.Platform == EStashPreviewPlatform::Android));
+	Browser.ExecuteJavascript(StashPreviewJsBridge::GetPageHelperScript());
+	if (bWithStashSdk)
+	{
+		Browser.ExecuteJavascript(StashPreviewJsBridge::GetStashSdkScript());
+	}
+#endif
+}
+
+void SStashPreviewPanel::PushTelemetryState()
+{
+#if STASH_HAS_WEBBROWSER
+	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
+	if (!CardWebBrowser.IsValid() || !Session.IsCardOpen())
+	{
+		return;
+	}
+	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
+	const bool bAndroid = Spec.Platform == EStashPreviewPlatform::Android;
+	const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+	const FVector2D DeviceSize = GetSelectedDeviceSize();
+	const FMargin Insets = GetEffectiveInsets();
+	const bool bExpanded = Geometry.ContentHeight > Geometry.RestingContentHeight + 0.5f;
+	const FString State = FString::Printf(
+		TEXT("{\"platform\":\"%s\",\"manufacturer\":%s,\"model\":%s,\"sdkVersion\":%s,\"webViewEngine\":\"%s\",")
+		TEXT("\"state\":\"%s\",\"keyboardVisible\":%s,\"windowWidth\":%.0f,\"windowHeight\":%.0f,\"cardWidth\":%.0f,\"cardHeight\":%.0f,")
+		TEXT("\"insetTop\":%.0f,\"insetRight\":%.0f,\"insetBottom\":%.0f,\"insetLeft\":%.0f,")
+		TEXT("\"orientationPreference\":\"%s\",\"portraitApplied\":%s,\"multiWindow\":%s}"),
+		bAndroid ? TEXT("android") : TEXT("ios"),
+		bAndroid ? TEXT("null") : TEXT("\"Apple\""),
+		*JsonString(Spec.DisplayName),
+		*StashSdkVersionJson(),
+		bAndroid ? TEXT("chromium") : TEXT("webkit"),
+		bExpanded ? TEXT("expanded") : TEXT("resting"),
+		Session.bKeyboardVisible ? TEXT("true") : TEXT("false"),
+		DeviceSize.X, DeviceSize.Y, Geometry.Size.X, Geometry.Size.Y,
+		Insets.Top, Insets.Right, Insets.Bottom, Insets.Left,
+		Session.WantsPortraitCard() ? TEXT("portrait") : TEXT("followHost"),
+		IsPortraitCardApplied() ? TEXT("true") : TEXT("false"),
+		bAndroid ? TEXT("false") : TEXT("null"));
+	CardWebBrowser->ExecuteJavascript(FString::Printf(TEXT("window.__stashUnrealPreviewTelemetry=%s;"), *State));
+#endif
+}
+
+void SStashPreviewPanel::UpdateBackdropBrush()
+{
+	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
 	BackdropBrush.Reset();
-	// The checkout backdrop is an Android-only mechanism (flash reduction during forced rotation).
+	// The checkout backdrop is an Android-only mechanism (hides the portrait rotation).
 	if (Session.BackdropBytes.Num() > 0 && Session.ActivePlatform == EStashPreviewPlatform::Android)
 	{
 		IImageWrapperModule& ImageWrapperModule = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
@@ -1152,26 +1258,14 @@ void SStashPreviewPanel::UpdateBackdropBrush(const FStashPreviewSession& Session
 		BackdropImage->Invalidate(EInvalidateWidget::LayoutAndVolatility);
 	}
 }
-void SStashPreviewPanel::UpdateSheetBrushes()
-{
-	if (CardSheetBorder.IsValid())
-	{
-		CardSheetBorder->SetBorderImage(SheetBrush.Get());
-		CardSheetBorder->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-	}
-	if (ModalSheetBorder.IsValid())
-	{
-		ModalSheetBorder->SetBorderImage(SheetBrush.Get());
-		ModalSheetBorder->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-	}
-}
 
 // --- Device chrome (bezel, notch, status bar, home indicator) ----------------------------------------
+
 void SStashPreviewPanel::RebuildDeviceChromeBrushes()
 {
 	// Keep the cache current: this runs from Construct and on preset change, before the spec is read below.
 	RefreshCachedDeviceSpec();
-	const FStashPreviewDeviceSpec Spec = GetSelectedDeviceSpec();
+	const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
 	const FLinearColor BezelColor(0.015f, 0.015f, 0.02f, 1.f);
 	const float BezelRadius = FMath::Max(Spec.DeviceCornerRadius, 6.f) + DeviceBezelThickness * 0.5f;
 	BezelBrush = MakeShared<FSlateRoundedBoxBrush>(BezelColor, BezelRadius);
@@ -1195,67 +1289,10 @@ void SStashPreviewPanel::RebuildDeviceChromeBrushes()
 	HomeIndicatorBrush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor::White, 2.5f);
 	KeepAliveBrush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor(0.09f, 0.09f, 0.11f, 0.97f), 10.f);
 	KeepAliveIconBrush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor(0.95f, 0.35f, 0.25f, 1.f), 7.f);
-}
-
-TSharedRef<SWidget> SStashPreviewPanel::BuildSheetInnerChrome(
-	TSharedPtr<SBorder>& OutBorder,
-	TSharedPtr<SBox>& OutWebBox,
-	const bool bIncludeDragHandle)
-{
-	if (!bIncludeDragHandle)
-	{
-		return SAssignNew(OutBorder, SBorder)
-			.BorderImage_Lambda([this]() { return SheetBrush.Get(); })
-			.Padding(0.f)
-			.Clipping(EWidgetClipping::ClipToBounds)
-			[
-				SAssignNew(OutWebBox, SBox)
-				.Clipping(EWidgetClipping::ClipToBounds)
-				[
-					SNew(SBox)
-				]
-			];
-	}
-
-	return SAssignNew(OutBorder, SBorder)
-		.BorderImage_Lambda([this]() { return SheetBrush.Get(); })
-		.Padding(0.f)
-		.Clipping(EWidgetClipping::ClipToBounds)
-		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			.Padding(0.f, 8.f, 0.f, 6.f)
-			.HAlign(HAlign_Center)
-			[
-				SNew(SBox)
-				.WidthOverride(36.f)
-				.HeightOverride(4.f)
-				.Visibility_Lambda([this]()
-				{
-					return bShowDragHandle ? EVisibility::Visible : EVisibility::Collapsed;
-				})
-				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
-					.BorderBackgroundColor(FLinearColor(0.75f, 0.75f, 0.78f, 0.9f))
-				]
-			]
-			+ SVerticalBox::Slot()
-			.FillHeight(1.f)
-			.Padding(TAttribute<FMargin>::CreateLambda([this]()
-			{
-				// Home-indicator / gesture / keyboard zone: shell color shows through beneath the web content.
-				return FMargin(0.f, 0.f, 0.f, GetWebContentBottomInset());
-			}))
-			[
-				SAssignNew(OutWebBox, SBox)
-				.Clipping(EWidgetClipping::ClipToBounds)
-				[
-					SNew(SBox)
-				]
-			]
-		];
+	BottomSheetBrush = MakeShared<FSlateRoundedBoxBrush>(SheetShellColor, FVector4(SheetCornerRadius, SheetCornerRadius, 0.f, 0.f));
+	FloatingSheetBrush = MakeShared<FSlateRoundedBoxBrush>(SheetShellColor, SheetCornerRadius);
+	ScannerFrameBrush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor::Transparent, 16.f, FLinearColor(1.f, 1.f, 1.f, 0.9f), 3.f);
+	CalloutBrush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor(1.f, 1.f, 1.f, 0.08f), 12.f);
 }
 
 void SStashPreviewPanel::RebuildPreviewChrome()
@@ -1264,51 +1301,12 @@ void SStashPreviewPanel::RebuildPreviewChrome()
 	{
 		return;
 	}
-	const FStashPreviewSession& Session = FStashEditorPreviewService::Get()->GetSession();
-	if (!Session.bIsOpen)
-	{
-		ActiveLayout = FStashPreviewSheetLayout();
-		bShowDimOverlay = false;
-		bDimDismissible = false;
-		bShowDragHandle = false;
-		bCardExpandedToMax = false;
-		CardDragHeightOverride = 0.f;
-		LastSyncedViewportSize = FVector2D::ZeroVector;
-		LastPresentationMode = EStashPreviewPresentationMode::Card;
-		PreviewOverlay->Invalidate(EInvalidateWidget::LayoutAndVolatility);
-		return;
-	}
-	UpdateBackdropBrush(Session);
-	const FString ShellColorStr = Session.PresentationMode == EStashPreviewPresentationMode::Modal
-		? Session.ModalConfig.BackgroundColor
-		: Session.CardConfig.BackgroundColor;
-	ActiveShellColor = ParseBackgroundColor(ShellColorStr);
-	ActiveLayout = ComputeCurrentLayout();
-	bShowDragHandle = Session.PresentationMode == EStashPreviewPresentationMode::Card
-		&& ActiveLayout.bShowDragHandle;
-
-	if (Session.PresentationMode == EStashPreviewPresentationMode::Card
-		&& LastPresentationMode != EStashPreviewPresentationMode::Card)
-	{
-		bCardExpandedToMax = false;
-		CardDragHeightOverride = 0.f;
-	}
-
-	const float CornerRadius = 12.f;
-	const FVector4 CornerRadii = ActiveLayout.bCardBottomDrawer
-		? FVector4(CornerRadius, CornerRadius, 0.f, 0.f)
-		: FVector4(CornerRadius);
-	SheetBrush = MakeShared<FSlateRoundedBoxBrush>(ActiveShellColor, CornerRadii);
-	bShowDimOverlay = Session.PresentationMode != EStashPreviewPresentationMode::Browser;
-	bDimDismissible = Session.PresentationMode == EStashPreviewPresentationMode::Modal
-		&& Session.bAllowDismiss
-		&& !Session.bIsPurchaseProcessing;
-
-	UpdateSheetBrushes();
-	LastPresentationMode = Session.PresentationMode;
-	LastSyncedViewportSize = FVector2D::ZeroVector;
+	UpdateBackdropBrush();
+	LastSyncedCardViewport = FVector2D::ZeroVector;
+	LastSyncedBrowserViewport = FVector2D::ZeroVector;
 	PreviewOverlay->Invalidate(EInvalidateWidget::LayoutAndVolatility);
 }
+
 TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 {
 	const FSlateFontInfo StatusFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
@@ -1475,11 +1473,8 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 				.Image_Lambda([this]() { return HomeIndicatorBrush.Get(); })
 				.ColorAndOpacity_Lambda([this]() -> FSlateColor
 				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					const float BgLum = S.PresentationMode == EStashPreviewPresentationMode::Browser
-						? 0.9f
-						: 0.2126f * ActiveShellColor.R + 0.7152f * ActiveShellColor.G + 0.0722f * ActiveShellColor.B;
-					return BgLum > 0.5f
+					// Dark pill over the light browser page, light pill over the dark sheet or game.
+					return IsStatusContentLight()
 						? FSlateColor(FLinearColor(0.f, 0.f, 0.f, 0.55f))
 						: FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.85f));
 				})
@@ -1520,7 +1515,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 			]
 		]
 
-		// Keep-alive foreground-service notification mock (Android, Browser mode).
+		// Keep-alive foreground-service notification mock (Android, while a browser is open).
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Fill)
 		.VAlign(VAlign_Top)
@@ -1535,10 +1530,9 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 			.Visibility_Lambda([this]()
 			{
 				const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-				const bool bShow = S.bIsOpen
+				const bool bShow = S.IsBrowserSurfaceOpen()
 					&& S.ActivePlatform == EStashPreviewPlatform::Android
-					&& S.bKeepAliveEnabled
-					&& S.PresentationMode == EStashPreviewPresentationMode::Browser;
+					&& S.bKeepAliveEnabled;
 				return bShow ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 			})
 			[
@@ -1590,7 +1584,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 			]
 		]
 
-		// White rotation flash (Android force-portrait without a backdrop).
+		// White rotation flash (Android portrait card without a backdrop).
 		+ SOverlay::Slot()
 		[
 			SNew(SBorder)
@@ -1612,14 +1606,16 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDeviceChromeOverlays()
 			.MaskColor(FLinearColor(0.015f, 0.015f, 0.02f, 1.f))
 		];
 }
+
 // --- Widget builders (preview area & controls panel) -------------------------------------------------
+
 TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 {
 	return SNew(SBorder)
 		.BorderImage(FAppStyle::GetBrush("ToolPanel.DarkGroupBorder"))
 		.Padding(12.f)
 		[
-			SAssignNew(PreviewHost, SBox)
+			SNew(SBox)
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Center)
 			[
@@ -1629,7 +1625,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 				.VAlign(VAlign_Center)
 				[
 					SNew(STextBlock)
-					.Text(NSLOCTEXT("StashEditor", "PreviewIdle", "Call Open Card, Open Modal, or Open Browser during PIE to preview checkout here."))
+					.Text(NSLOCTEXT("StashEditor", "PreviewIdle", "Call Open Card, Open Browser, or Open Scanner during PIE to preview them here."))
 					.AutoWrapText(true)
 					.Visibility_Lambda([]()
 					{
@@ -1641,7 +1637,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 				.HAlign(HAlign_Center)
 				.VAlign(VAlign_Center)
 				[
-					SAssignNew(DeviceFrameBox, SBox)
+					SNew(SBox)
 					.WidthOverride_Lambda([this]() { return GetDeviceFrameSize().X; })
 					.HeightOverride_Lambda([this]() { return GetDeviceFrameSize().Y; })
 					.Visibility_Lambda([]()
@@ -1668,6 +1664,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 							.Clipping(EWidgetClipping::ClipToBounds)
 							[
 								SAssignNew(PreviewOverlay, SOverlay)
+								// The game: the Android backdrop when one is set, else a dark stand-in.
 								+ SOverlay::Slot()
 								[
 									SAssignNew(BackdropImage, SImage)
@@ -1685,15 +1682,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 										return BackdropBrush.IsValid() ? EVisibility::Collapsed : EVisibility::Visible;
 									})
 								]
-								+ SOverlay::Slot()
-								[
-									SNew(SBorder)
-									.BorderBackgroundColor(FLinearColor(0.f, 0.f, 0.f, 0.45f))
-									.Visibility_Lambda([this]()
-									{
-										return bShowDimOverlay && !bDimDismissible ? EVisibility::Visible : EVisibility::Collapsed;
-									})
-								]
+								// Dim behind the card or scanner; a tap outside dismisses when the player may.
 								+ SOverlay::Slot()
 								[
 									SNew(SButton)
@@ -1701,7 +1690,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 									.ContentPadding(FMargin(0.f))
 									.Visibility_Lambda([this]()
 									{
-										return bShowDimOverlay && bDimDismissible ? EVisibility::Visible : EVisibility::Collapsed;
+										return IsSheetPresentation() ? EVisibility::Visible : EVisibility::Collapsed;
 									})
 									.OnClicked(this, &SStashPreviewPanel::OnDimOverlayClicked)
 									[
@@ -1712,75 +1701,23 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 								+ SOverlay::Slot()
 								.HAlign(HAlign_Fill)
 								.VAlign(VAlign_Fill)
+								.Padding(TAttribute<FMargin>::CreateLambda([this]() { return ComputeSheetPadding(); }))
 								[
 									SNew(SBox)
-									.Padding_Lambda([this]()
+									.WidthOverride_Lambda([this]() -> FOptionalSize { return static_cast<float>(ComputeSheetGeometry().Size.X); })
+									.HeightOverride_Lambda([this]() -> FOptionalSize { return static_cast<float>(ComputeSheetGeometry().Size.Y); })
+									.Clipping(EWidgetClipping::ClipToBounds)
+									.Visibility_Lambda([this]()
 									{
-										return ComputeSheetPadding(ComputeCurrentLayout());
+										return IsSheetPresentation() ? EVisibility::Visible : EVisibility::Collapsed;
 									})
 									[
-										SAssignNew(SheetAlignBox, SBox)
-										.WidthOverride_Lambda([this]() -> FOptionalSize
-										{
-											const FStashPreviewSheetLayout Layout = ComputeCurrentLayout();
-											return Layout.HAlign == HAlign_Fill
-												? FOptionalSize()
-												: FOptionalSize(Layout.Width);
-										})
-										.HeightOverride_Lambda([this]() -> FOptionalSize
-										{
-											const FStashPreviewSheetLayout Layout = ComputeCurrentLayout();
-											return Layout.VAlign == VAlign_Fill
-												? FOptionalSize()
-												: FOptionalSize(Layout.Height);
-										})
-										.Clipping(EWidgetClipping::ClipToBounds)
-										[
-											SNew(SOverlay)
-											+ SOverlay::Slot()
-											[
-												SAssignNew(CardSheetHost, SBox)
-												.Visibility_Lambda([this]()
-												{
-													return IsCardPresentation()
-														? EVisibility::Visible : EVisibility::Collapsed;
-												})
-												[
-													SAssignNew(DraggableSheet, SStashPreviewDraggableSheet)
-													// Match the drag hit region to the visible handle chrome so the extra band (which the
-													// webview would consume mouse-downs from anyway) isn't an unreachable trap.
-													.DragHeaderHeight(SStashPreviewPanel::DragHandleChromeHeight)
-													.SheetHeight_Lambda([this]() { return ComputeCurrentLayout().Height; })
-													.BaseSheetHeight_Lambda([this]() { return ComputeCardBaseLayout().Height; })
-													.MaxExpandHeight_Lambda([this]() { return GetCardMaxExpandedHeight(); })
-													.bEnableDragDismiss_Lambda([this]() { return IsCardDragDismissEnabled(); })
-													.bEnableExpandDrag_Lambda([this]() { return IsCardExpandDragEnabled(); })
-													.OnDismissRequested(FSimpleDelegate::CreateSP(this, &SStashPreviewPanel::HandleDragDismiss))
-													.OnSheetHeightDragChanged(FOnStashPreviewCardSheetHeightDrag::CreateSP(
-														this, &SStashPreviewPanel::HandleCardSheetHeightDrag))
-													.OnSheetDragEnded(FOnStashPreviewCardSheetDragEnded::CreateSP(
-														this, &SStashPreviewPanel::HandleCardSheetDragEnded))
-													[
-														BuildSheetInnerChrome(CardSheetBorder, CardWebContentBox, true)
-													]
-												]
-											]
-											+ SOverlay::Slot()
-											[
-												SAssignNew(ModalSheetHost, SBox)
-												.Visibility_Lambda([this]()
-												{
-													const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-													return S.bIsOpen
-														&& S.PresentationMode != EStashPreviewPresentationMode::Card
-														? EVisibility::Visible : EVisibility::Collapsed;
-												})
-												[
-													BuildSheetInnerChrome(ModalSheetBorder, ModalWebContentBox, false)
-												]
-											]
-										]
+										BuildSheet()
 									]
+								]
+								+ SOverlay::Slot()
+								[
+									BuildBrowserSurface()
 								]
 								+ SOverlay::Slot()
 								[
@@ -1793,8 +1730,344 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildDevicePreviewArea()
 			]
 		];
 }
+
+TSharedRef<SWidget> SStashPreviewPanel::BuildSheet()
+{
+	return SAssignNew(DraggableSheet, SStashPreviewDraggableSheet)
+		// Match the drag hit region to the visible handle strip; the web view below consumes mouse-downs.
+		.DragHeaderHeight(DragHandleChromeHeight)
+		.SheetHeight_Lambda([this]() { return static_cast<float>(ComputeSheetGeometry().Size.Y); })
+		.BaseSheetHeight_Lambda([this]()
+		{
+			const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+			return Geometry.SurfaceHeightFor(Geometry.RestingContentHeight, DragHandleChromeHeight);
+		})
+		.MaxExpandHeight_Lambda([this]()
+		{
+			const FStashPreviewCardGeometry Geometry = ComputeSheetGeometry();
+			return Geometry.SurfaceHeightFor(Geometry.ExpandedContentHeight, DragHandleChromeHeight);
+		})
+		.bEnableDragDismiss_Lambda([this]() { return IsCardDragDismissEnabled(); })
+		.bEnableExpandDrag_Lambda([this]() { return IsCardExpandDragEnabled(); })
+		.OnDismissRequested(FSimpleDelegate::CreateSP(this, &SStashPreviewPanel::HandleDragDismiss))
+		.OnSheetHeightDragChanged(FOnStashPreviewCardSheetHeightDrag::CreateSP(this, &SStashPreviewPanel::HandleCardSheetHeightDrag))
+		.OnSheetDragEnded(FOnStashPreviewCardSheetDragEnded::CreateSP(this, &SStashPreviewPanel::HandleCardSheetDragEnded))
+		[
+			SNew(SBorder)
+			.BorderImage_Lambda([this]() -> const FSlateBrush*
+			{
+				return ComputeSheetGeometry().bBottomAttached ? BottomSheetBrush.Get() : FloatingSheetBrush.Get();
+			})
+			.Padding(0.f)
+			.Clipping(EWidgetClipping::ClipToBounds)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 8.f, 0.f, 6.f)
+				.HAlign(HAlign_Center)
+				[
+					SNew(SBox)
+					.WidthOverride(36.f)
+					.HeightOverride(4.f)
+					.Visibility_Lambda([]()
+					{
+						// lock() hides the handle; the strip keeps its height so the page does not resize.
+						return FStashEditorPreviewService::Get()->GetSession().bLocked ? EVisibility::Hidden : EVisibility::Visible;
+					})
+					[
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+						.BorderBackgroundColor(FLinearColor(0.75f, 0.75f, 0.78f, 0.9f))
+					]
+				]
+				+ SVerticalBox::Slot()
+				.FillHeight(1.f)
+				.Padding(TAttribute<FMargin>::CreateLambda([this]()
+				{
+					// Home-indicator / gesture / keyboard zone: the sheet color shows beneath the web content.
+					return FMargin(0.f, 0.f, 0.f, GetWebContentBottomInset());
+				}))
+				[
+					SNew(SOverlay)
+					+ SOverlay::Slot()
+					[
+						SAssignNew(CardWebContentBox, SBox)
+						.Clipping(EWidgetClipping::ClipToBounds)
+						.Visibility_Lambda([]()
+						{
+							return FStashEditorPreviewService::Get()->GetSession().IsCardOpen() ? EVisibility::Visible : EVisibility::Collapsed;
+						})
+					]
+					+ SOverlay::Slot()
+					[
+						SNew(SBox)
+						.Visibility_Lambda([]()
+						{
+							return FStashEditorPreviewService::Get()->GetSession().IsScannerOpen() ? EVisibility::Visible : EVisibility::Collapsed;
+						})
+						[
+							BuildScannerContent()
+						]
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashPreviewPanel::BuildScannerContent()
+{
+	const auto ScannerConfig = []() -> const FStashScannerConfig&
+	{
+		return FStashEditorPreviewService::Get()->GetSession().ScannerConfig;
+	};
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(16.f, 0.f, 8.f, 8.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.f)
+			.VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
+				.ColorAndOpacity(FLinearColor::White)
+				.Text_Lambda([ScannerConfig]() { return ScannerText(ScannerConfig().HeaderText, TEXT("Scan QR code")); })
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			[
+				SNew(SButton)
+				.Text(NSLOCTEXT("StashEditor", "ScannerClose", "Close"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "ScannerCloseTip", "Closes the scanner and fires On Scanner Dismissed."))
+				.OnClicked_Lambda([]()
+				{
+					FStashEditorPreviewService::Get()->HandleUserDismiss();
+					return FReply::Handled();
+				})
+			]
+		]
+		+ SVerticalBox::Slot()
+		.FillHeight(1.f)
+		.Padding(16.f, 0.f)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+			.BorderBackgroundColor(FLinearColor(0.02f, 0.02f, 0.025f, 1.f))
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			[
+				SNew(SOverlay)
+				+ SOverlay::Slot()
+				[
+					SNew(SBox)
+					.WidthOverride(180.f)
+					.HeightOverride(180.f)
+					[
+						SNew(SImage)
+						.Image_Lambda([this]() { return ScannerFrameBrush.Get(); })
+					]
+				]
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Center)
+				.VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
+					.Justification(ETextJustify::Center)
+					.ColorAndOpacity_Lambda([]()
+					{
+						return FSlateColor(FStashEditorPreviewService::Get()->GetSession().bScannerConnected
+							? FLinearColor(0.3f, 0.85f, 0.45f, 1.f)
+							: FLinearColor(1.f, 1.f, 1.f, 0.85f));
+					})
+					.Text_Lambda([ScannerConfig]()
+					{
+						const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+						if (S.bScannerConnected)
+						{
+							return ScannerText(ScannerConfig().ConnectedText, TEXT("Connected"));
+						}
+						if (S.bScannerCameraDenied)
+						{
+							return ScannerText(ScannerConfig().CameraUnavailableText, TEXT("Camera unavailable"));
+						}
+						return FText::GetEmpty();
+					})
+				]
+			]
+		]
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(16.f, 12.f, 16.f, 16.f)
+		[
+			SNew(SBorder)
+			.BorderImage_Lambda([this]() { return CalloutBrush.Get(); })
+			.Padding(12.f)
+			.Visibility_Lambda([ScannerConfig]() { return ScannerConfig().bShowCallout ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(STextBlock)
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+					.ColorAndOpacity(FLinearColor::White)
+					.Text_Lambda([ScannerConfig]() { return ScannerText(ScannerConfig().CalloutTitle, TEXT("Scan the webshop code")); })
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 2.f, 0.f, 0.f)
+				[
+					SNew(STextBlock)
+					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+					.ColorAndOpacity(FLinearColor(0.75f, 0.75f, 0.78f, 1.f))
+					.AutoWrapText(true)
+					.Text_Lambda([ScannerConfig]() { return ScannerText(ScannerConfig().CalloutSubtitle, TEXT("Keep the QR code centered inside the frame.")); })
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashPreviewPanel::BuildBrowserSurface()
+{
+	// Stand-in for Safari View Controller or Chrome Custom Tabs: toolbar with a close button over the page.
+	return SNew(SBorder)
+		.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+		.BorderBackgroundColor(BrowserChromeColor)
+		.Padding(0.f)
+		.Visibility_Lambda([]()
+		{
+			return FStashEditorPreviewService::Get()->GetSession().IsBrowserSurfaceOpen() ? EVisibility::Visible : EVisibility::Collapsed;
+		})
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				SNew(SBox)
+				.HeightOverride_Lambda([this]() -> FOptionalSize { return GetEffectiveInsets().Top; })
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				SNew(SBox)
+				.HeightOverride(BrowserToolbarHeight)
+				.Padding(FMargin(8.f, 0.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(SButton)
+						.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+						.OnClicked(this, &SStashPreviewPanel::OnBrowserCloseClicked)
+						.ToolTipText_Lambda([]()
+						{
+							return FStashEditorPreviewService::Get()->GetSession().bOverlayBrowserOpen
+								? NSLOCTEXT("StashEditor", "BrowserCloseOverlayTip", "Returns to the checkout card. No event fires.")
+								: NSLOCTEXT("StashEditor", "BrowserCloseTip", "Closes the browser and fires On Browser Dismissed.");
+						})
+						[
+							SNew(STextBlock)
+							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+							.ColorAndOpacity(FLinearColor(0.f, 0.48f, 1.f, 1.f))
+							.Text_Lambda([this]()
+							{
+								return IsAndroidPreset()
+									? NSLOCTEXT("StashEditor", "BrowserCloseAndroid", "Close")
+									: NSLOCTEXT("StashEditor", "BrowserDone", "Done");
+							})
+						]
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					.VAlign(VAlign_Center)
+					.HAlign(HAlign_Center)
+					.Padding(8.f, 0.f, 48.f, 0.f)
+					[
+						SNew(STextBlock)
+						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+						.ColorAndOpacity(FLinearColor(0.1f, 0.1f, 0.12f, 1.f))
+						.Text_Lambda([]()
+						{
+							const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+							return FText::FromString(UrlHost(S.bOverlayBrowserOpen ? S.OverlayBrowserUrl : S.CurrentUrl));
+						})
+					]
+				]
+			]
+			+ SVerticalBox::Slot()
+			.FillHeight(1.f)
+			.Padding(TAttribute<FMargin>::CreateLambda([this]()
+			{
+				// The keyboard shrinks the page from the bottom (adjustResize / visualViewport).
+				const bool bKeyboard = FStashEditorPreviewService::Get()->GetSession().bKeyboardVisible;
+				return FMargin(0.f, 0.f, 0.f, bKeyboard ? GetKeyboardHeight() : 0.f);
+			}))
+			[
+				SAssignNew(BrowserWebContentBox, SBox)
+				.Clipping(EWidgetClipping::ClipToBounds)
+			]
+		];
+}
+
+FText SStashPreviewPanel::DescribeActiveConfig() const
+{
+	const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+	const FMargin Insets = GetEffectiveInsets();
+	FString Text = FString::Printf(TEXT("safe area: T=%.0f B=%.0f L=%.0f R=%.0f"), Insets.Top, Insets.Bottom, Insets.Left, Insets.Right);
+	if (S.bIsOpen && S.PresentationMode == EStashPreviewPresentationMode::Browser)
+	{
+		Text += TEXT("\nBrowser: full screen");
+		return FText::FromString(Text);
+	}
+	const FStashPreviewCardGeometry G = ComputeSheetGeometry();
+	if (S.IsScannerOpen())
+	{
+		Text += FString::Printf(TEXT("\nScanner card: %.0f x %.0f"), G.Size.X, G.ContentHeight);
+		return FText::FromString(Text);
+	}
+	const FStashCardConfig& C = S.CardConfig;
+	const TCHAR* Orientation = C.OrientationPreference == EStashOrientationPreference::Portrait
+		? (IsTabletDevice() ? TEXT("Portrait (ignored on tablets)") : TEXT("Portrait"))
+		: TEXT("Follow host");
+	Text += FString::Printf(
+		TEXT("\nCard: %s, %s\ncontent: %.0f x %.0f (resting %.0f, expanded %.0f)\npreferred: %.0f x %.0f, maximum height: %s, edge margin: %.0f\nallowDismiss: %s, autoClose: %s\norientation: %s"),
+		G.bBottomAttached ? TEXT("bottom") : TEXT("centered"),
+		G.ContentHeight > G.RestingContentHeight + 0.5f ? TEXT("expanded") : TEXT("resting"),
+		G.Size.X, G.ContentHeight, G.RestingContentHeight, G.ExpandedContentHeight,
+		C.PreferredContentWidth, C.PreferredContentHeight,
+		C.MaximumContentHeight > 0.f ? *FString::Printf(TEXT("%.0f"), C.MaximumContentHeight) : TEXT("none"),
+		C.EdgeMargin,
+		C.bAllowDismiss ? TEXT("yes") : TEXT("no"),
+		C.bAutoClose ? TEXT("yes") : TEXT("no"),
+		Orientation);
+	if (S.bOverlayBrowserOpen)
+	{
+		Text += TEXT("\nBrowser open over the card (keepOpen)");
+	}
+	return FText::FromString(Text);
+}
+
 TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 {
+	const auto CardVisible = []()
+	{
+		return FStashEditorPreviewService::Get()->GetSession().IsCardOpen() ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+	const auto ScannerVisible = []()
+	{
+		return FStashEditorPreviewService::Get()->GetSession().IsScannerOpen() ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+	const auto OpenVisible = []()
+	{
+		return FStashEditorPreviewService::Get()->GetSession().bIsOpen ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+
 	return SNew(SScrollBox)
 		+ SScrollBox::Slot()
 		.Padding(8.f)
@@ -1805,7 +2078,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 			.Padding(0.f, 0.f, 0.f, 8.f)
 			[
 				SNew(STextBlock)
-				.Text(NSLOCTEXT("StashEditor", "PreviewHelp", "Test Stash Pay in the editor. Callbacks fire as on device. Use simulate buttons when checkout JS is unavailable."))
+				.Text(NSLOCTEXT("StashEditor", "PreviewHelp", "Test Stash checkout in the editor. Calls from the checkout page fire the same events as on device; the buttons below simulate them."))
 				.AutoWrapText(true)
 			]
 			+ SVerticalBox::Slot()
@@ -1815,7 +2088,20 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				.Text_Lambda([]()
 				{
 					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					return FText::Format(NSLOCTEXT("StashEditor", "PreviewModeFmt", "Mode: {0}"), FText::FromString(ModeLabel(S.PresentationMode)));
+					FText Mode = NSLOCTEXT("StashEditor", "ModeNone", "none");
+					if (S.IsCardOpen())
+					{
+						Mode = NSLOCTEXT("StashEditor", "ModeCard", "Card");
+					}
+					else if (S.IsScannerOpen())
+					{
+						Mode = NSLOCTEXT("StashEditor", "ModeScanner", "Scanner");
+					}
+					else if (S.bIsOpen)
+					{
+						Mode = NSLOCTEXT("StashEditor", "ModeBrowser", "Browser");
+					}
+					return FText::Format(NSLOCTEXT("StashEditor", "PreviewModeFmt", "Mode: {0}"), Mode);
 				})
 			]
 			+ SVerticalBox::Slot()
@@ -1863,7 +2149,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				SNew(STextBlock)
 				.Text_Lambda([this]()
 				{
-					const FStashPreviewDeviceSpec Spec = GetSelectedDeviceSpec();
+					const FStashPreviewDeviceSpec& Spec = GetSelectedDeviceSpec();
 					const FVector2D Physical = Spec.LogicalSize * Spec.ScaleFactor;
 					return FText::FromString(FString::Printf(
 						TEXT("%s %s · @%.3gx → %.0f x %.0f px"),
@@ -1903,42 +2189,23 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 			[
 				SNew(STextBlock)
 				.Text(NSLOCTEXT("StashEditor", "ActiveConfigLabel", "Active config:"))
-				.Visibility_Lambda([]()
-				{
-					return FStashEditorPreviewService::Get()->GetSession().bIsOpen
-						? EVisibility::Visible : EVisibility::Collapsed;
-				})
+				.Visibility_Lambda(OpenVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(0.f, 0.f, 0.f, 8.f)
 			[
 				SNew(STextBlock)
-				.Text_Lambda([this]()
-				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					return FText::FromString(StashPreviewDescribeActiveConfig(
-						S.PresentationMode,
-						ActiveLayout,
-						S.CardConfig,
-						S.ModalConfig,
-						GetSelectedDeviceSpec(),
-						GetEffectiveLandscape(),
-						S.bForcePortraitLayout));
-				})
+				.Text_Lambda([this]() { return DescribeActiveConfig(); })
 				.AutoWrapText(true)
-				.Visibility_Lambda([]()
-				{
-					return FStashEditorPreviewService::Get()->GetSession().bIsOpen
-						? EVisibility::Visible : EVisibility::Collapsed;
-				})
+				.Visibility_Lambda(OpenVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(0.f, 0.f, 0.f, 4.f)
 			[
 				SNew(STextBlock)
-				.Text(NSLOCTEXT("StashEditor", "BackdropFlashHint", "Tip: the white flash on forced rotation happens on real Android devices too — set a backdrop via Capture Viewport For Android Checkout Backdrop to avoid it."))
+				.Text(NSLOCTEXT("StashEditor", "BackdropFlashHint", "Tip: real Android devices flash white when a portrait card rotates a landscape game. Set a backdrop with Capture Viewport For Android Checkout Backdrop to hide it."))
 				.AutoWrapText(true)
 				.ColorAndOpacity(FLinearColor(1.f, 0.7f, 0.3f, 1.f))
 				.Visibility_Lambda([this]()
@@ -1951,37 +2218,20 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 			.Padding(0.f, 4.f)
 			[
 				SNew(SButton)
-				.Text_Lambda([]()
+				.Text_Lambda([this]()
 				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					if (S.bIsOpen && S.bForcePortraitLayout)
-					{
-						return NSLOCTEXT("StashEditor", "ToggleLandscapeForced", "Landscape (forced portrait by card config)");
-					}
-					if (S.bLandscapeLockWhenCardClosed)
-					{
-						return NSLOCTEXT("StashEditor", "ToggleLandscapeLocked", "Landscape (locked by Set Landscape Lock)");
-					}
-					return NSLOCTEXT("StashEditor", "ToggleLandscape", "Toggle landscape");
+					return IsPortraitCardApplied()
+						? NSLOCTEXT("StashEditor", "ToggleLandscapePortraitCard", "Landscape (portrait card open)")
+						: NSLOCTEXT("StashEditor", "ToggleLandscape", "Toggle landscape");
 				})
-				.IsEnabled_Lambda([]()
-				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					if (S.bLandscapeLockWhenCardClosed)
-					{
-						return false;
-					}
-					return !(S.bIsOpen && S.bForcePortraitLayout);
-				})
+				.IsEnabled_Lambda([this]() { return !IsPortraitCardApplied(); })
 				.OnClicked_Lambda([this]()
 				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					if (S.bLandscapeLockWhenCardClosed || (S.bIsOpen && S.bForcePortraitLayout))
+					if (!IsPortraitCardApplied())
 					{
-						return FReply::Handled();
+						bDeviceLandscape = !bDeviceLandscape;
+						RebuildPreviewChrome();
 					}
-					bDeviceLandscape = !bDeviceLandscape;
-					RebuildPreviewChrome();
 					return FReply::Handled();
 				})
 			]
@@ -1992,20 +2242,31 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				SNew(SButton)
 				.Text(NSLOCTEXT("StashEditor", "ReloadPreview", "Reload"))
 				.OnClicked(this, &SStashPreviewPanel::OnReloadClicked)
+				.IsEnabled_Lambda([]()
+				{
+					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+					return S.IsCardOpen() || S.IsBrowserSurfaceOpen();
+				})
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
-				.Text(NSLOCTEXT("StashEditor", "DismissPreview", "Dismiss"))
+				.Text(NSLOCTEXT("StashEditor", "DismissPreview", "Dismiss (player)"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "DismissPreviewTip", "Closes the card, scanner or browser as the player would. A card stays open while the page has locked it or when Allow Dismiss is off."))
 				.OnClicked(this, &SStashPreviewPanel::OnDismissClicked)
+				.IsEnabled_Lambda([]()
+				{
+					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+					return S.IsBrowserSurfaceOpen() || S.AllowsUserDismiss();
+				})
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
 				.Text(NSLOCTEXT("StashEditor", "AndroidBack", "Back (Android)"))
-				.ToolTipText(NSLOCTEXT("StashEditor", "AndroidBackTip", "Simulates the Android back gesture: hides the keyboard first, then dismisses the Stash UI (blocked while processing or when allowDismiss is off). Esc key does the same while the panel is focused."))
+				.ToolTipText(NSLOCTEXT("StashEditor", "AndroidBackTip", "Simulates the Android back gesture: hides the keyboard first, then closes the browser, scanner or card (a card only when the player may dismiss it). Esc does the same while the panel has focus."))
 				.OnClicked(this, &SStashPreviewPanel::OnAndroidBackClicked)
 				.Visibility_Lambda([this]()
 				{
@@ -2018,24 +2279,38 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				SNew(SButton)
 				.Text_Lambda([]()
 				{
-					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
-					return S.bKeyboardVisible
+					return FStashEditorPreviewService::Get()->GetSession().bKeyboardVisible
 						? NSLOCTEXT("StashEditor", "HideKeyboard", "Hide keyboard")
 						: NSLOCTEXT("StashEditor", "ShowKeyboard", "Show keyboard");
 				})
-				.ToolTipText(NSLOCTEXT("StashEditor", "ToggleKeyboardTip", "Simulates the soft keyboard. It also appears automatically when a checkout input field is focused."))
+				.ToolTipText(NSLOCTEXT("StashEditor", "ToggleKeyboardTip", "Simulates the soft keyboard. It also appears when a checkout input field gets focus."))
 				.OnClicked(this, &SStashPreviewPanel::OnToggleKeyboardClicked)
 				.IsEnabled_Lambda([]()
 				{
-					return FStashEditorPreviewService::Get()->GetSession().bIsOpen;
+					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+					return S.IsCardOpen() || S.IsBrowserSurfaceOpen();
 				})
 			]
+
+			// Checkout page calls
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(0.f, 12.f, 0.f, 4.f)
 			[
 				SNew(STextBlock)
-				.Text(NSLOCTEXT("StashEditor", "SimulateCallbacks", "Simulate callbacks:"))
+				.Text(NSLOCTEXT("StashEditor", "SimulatePage", "Simulate checkout page:"))
+				.Visibility_Lambda(CardVisible)
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(0.f, 0.f, 0.f, 2.f)
+			[
+				SNew(SEditableTextBox)
+				.HintText(NSLOCTEXT("StashEditor", "SimOrderHint", "Order (optional)"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimOrderTip", "Passed to On Payment Success, like the argument of window.stash_sdk.onPaymentSuccess(order)."))
+				.Text_Lambda([this]() { return FText::FromString(SimulatedOrder); })
+				.OnTextChanged_Lambda([this](const FText& NewText) { SimulatedOrder = NewText.ToString(); })
+				.Visibility_Lambda(CardVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
@@ -2043,6 +2318,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				SNew(SButton)
 				.Text(NSLOCTEXT("StashEditor", "SimSuccess", "Payment Success"))
 				.OnClicked(this, &SStashPreviewPanel::OnSimulateSuccessClicked)
+				.Visibility_Lambda(CardVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
@@ -2050,35 +2326,72 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				SNew(SButton)
 				.Text(NSLOCTEXT("StashEditor", "SimFailure", "Payment Failure"))
 				.OnClicked(this, &SStashPreviewPanel::OnSimulateFailureClicked)
+				.Visibility_Lambda(CardVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
-				.Text(NSLOCTEXT("StashEditor", "SimProcessing", "Purchase Processing"))
-				.OnClicked(this, &SStashPreviewPanel::OnSimulateProcessingClicked)
+				.Text_Lambda([]()
+				{
+					return FStashEditorPreviewService::Get()->GetSession().bLocked
+						? NSLOCTEXT("StashEditor", "SimUnlock", "Unlock")
+						: NSLOCTEXT("StashEditor", "SimLock", "Lock");
+				})
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimLockTip", "window.stash_sdk.lock() / unlock(). While locked the player cannot close the card and Is Purchase Processing returns true."))
+				.OnClicked(this, &SStashPreviewPanel::OnToggleLockClicked)
+				.Visibility_Lambda(CardVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
-				.Text(NSLOCTEXT("StashEditor", "SimProcessingDone", "Processing Completed"))
-				.OnClicked(this, &SStashPreviewPanel::OnSimulateProcessingCompletedClicked)
+				.Text(NSLOCTEXT("StashEditor", "SimNetworkError", "Network Error"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimNetworkErrorTip", "Closes the card and fires On Network Error, without On Card Dismissed."))
+				.OnClicked(this, &SStashPreviewPanel::OnSimulateNetworkErrorClicked)
+				.Visibility_Lambda(CardVisible)
+			]
+
+			// Scanner
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(0.f, 12.f, 0.f, 4.f)
+			[
+				SNew(STextBlock)
+				.Text(NSLOCTEXT("StashEditor", "SimulateScanner", "Simulate scanner:"))
+				.Visibility_Lambda(ScannerVisible)
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(0.f, 0.f, 0.f, 2.f)
+			[
+				SNew(SEditableTextBox)
+				.HintText(NSLOCTEXT("StashEditor", "SimQrHint", "QR code content"))
+				.Text_Lambda([this]() { return FText::FromString(SimulatedQrPayload); })
+				.OnTextChanged_Lambda([this](const FText& NewText) { SimulatedQrPayload = NewText.ToString(); })
+				.Visibility_Lambda(ScannerVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
-				.Text(NSLOCTEXT("StashEditor", "SimDismiss", "Dismiss Dialog"))
-				.OnClicked(this, &SStashPreviewPanel::OnSimulateDismissClicked)
+				.Text(NSLOCTEXT("StashEditor", "SimScan", "Simulate scan"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimScanTip", "Shows the Connected text, closes the scanner, then fires On Qr Code Scanned with the content above."))
+				.OnClicked(this, &SStashPreviewPanel::OnSimulateScanClicked)
+				.IsEnabled_Lambda([]() { return !FStashEditorPreviewService::Get()->GetSession().bScannerConnected; })
+				.Visibility_Lambda(ScannerVisible)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
 				SNew(SButton)
-				.Text(NSLOCTEXT("StashEditor", "SimOptIn", "Opt-in (stash_pay)"))
-				.OnClicked(this, &SStashPreviewPanel::OnSimulateOptInClicked)
+				.Text(NSLOCTEXT("StashEditor", "SimCameraDenied", "Simulate camera denied"))
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimCameraDeniedTip", "Fires On Scanner Error with Camera Permission Denied. The scanner stays open."))
+				.OnClicked(this, &SStashPreviewPanel::OnSimulateCameraDeniedClicked)
+				.IsEnabled_Lambda([]() { return !FStashEditorPreviewService::Get()->GetSession().bScannerCameraDenied; })
+				.Visibility_Lambda(ScannerVisible)
 			]
+
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(0.f, 12.f, 0.f, 0.f)
@@ -2088,12 +2401,11 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 				{
 					const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
 					return FText::Format(
-						NSLOCTEXT("StashEditor", "PreviewDebugFmt", "Open: {0}  Processing: {1}  Keyboard: {2}\nLandscape lock: {3}  Keep-alive: {4}"),
-						S.bIsOpen ? FText::FromString(TEXT("yes")) : FText::FromString(TEXT("no")),
-						S.bIsPurchaseProcessing ? FText::FromString(TEXT("yes")) : FText::FromString(TEXT("no")),
-						S.bKeyboardVisible ? FText::FromString(TEXT("yes")) : FText::FromString(TEXT("no")),
-						S.bLandscapeLockWhenCardClosed ? FText::FromString(TEXT("on")) : FText::FromString(TEXT("off")),
-						S.bKeepAliveEnabled ? FText::FromString(TEXT("on")) : FText::FromString(TEXT("off")));
+						NSLOCTEXT("StashEditor", "PreviewStatusFmt", "Open: {0}  Locked: {1}  Keyboard: {2}\nKeep-alive: {3}"),
+						YesNo(S.bIsOpen),
+						YesNo(S.bLocked),
+						YesNo(S.bKeyboardVisible),
+						FText::FromString(S.bKeepAliveEnabled ? TEXT("on") : TEXT("off")));
 				})
 				.AutoWrapText(true)
 			]

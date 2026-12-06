@@ -1,8 +1,8 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Build Configuration (Stash Native 2.3.0)
+// Stash Unreal Engine SDK - Build Configuration (Stash Native 3.0.0)
 //
-// Runtime module only — editor-only UX (Blueprint slider pins) lives in the sibling
-// StashEditor module (see Plugins/Stash/Stash.uplugin).
+// Runtime module only. The editor preview lives in the sibling StashEditor module (see
+// Plugins/Stash/Stash.uplugin). QR code linking is the optional StashCodeLink plugin.
 
 using System.IO;
 using UnrealBuildTool;
@@ -35,10 +35,10 @@ public class Stash : ModuleRules
 
 	public void LoadLib(ReadOnlyTargetRules Target)
 	{
-		// Android platform configuration
 		if (Target.Platform == UnrealTargetPlatform.Android)
 		{
-			// Required for JNI; ImageWrapper + RenderCore for checkout viewport capture (PNG)
+			// Launch: JNI (FAndroidApplication, FJavaWrapper). ImageWrapper, RHI and RenderCore: the
+			// viewport capture for the Android portrait checkout backdrop.
 			PrivateDependencyModuleNames.AddRange(new string[]
 			{
 				"Launch",
@@ -49,22 +49,11 @@ public class Stash : ModuleRules
 
 			PrivateIncludePaths.AddRange(new string[] { Path.Combine(ModuleDirectory, "Private", "Android") });
 
-			// Android build configuration via UPL
 			AdditionalPropertiesForReceipt.Add("AndroidPlugin", Path.Combine(ModuleDirectory, "Stash_UPL_Android.xml"));
 		}
-
-		// iOS platform configuration
 		else if (Target.Platform == UnrealTargetPlatform.IOS)
 		{
-			// Preprocessor flags expected by the prebuilt StashNative xcframework consumer build.
-			// Carried forward from the original Stash Unreal integration — not referenced in plugin
-			// sources, but keep until an iOS device package build confirms they can be removed.
-			// TARGET_TV_OS=0 — iOS/iPadOS only (this plugin does not target tvOS).
-			// BUCK=1 — legacy native-SDK packaging flag; retained for xcframework compatibility.
-			PublicDefinitions.Add("TARGET_TV_OS=0");
-			PublicDefinitions.Add("BUCK=1");
-
-			// StashNative ObjC bridge sources are written ARC-style; enable ARC for this module's ObjC/ObjC++.
+			// The Objective-C++ bridge is written for ARC.
 			bEnableObjCAutomaticReferenceCounting = true;
 
 			// ARC is not part of UBT's shared-PCH signature, so an engine SharedPCH built ARC-off
@@ -77,39 +66,30 @@ public class Stash : ModuleRules
 			PrivateDependencyModuleNames.AddRange(new string[]
 			{
 				"Launch",
-				// IOSAppDelegate.h — the ObjC wrapper nudges UE's didRotate: after programmatic
-				// scene rotations (force portrait) so the engine resizes its backbuffer.
+				// IOSAppDelegate.h: the presenting view controller for native cards and Safari.
 				"ApplicationCore",
 			});
 
-			// iOS build configuration via UPL
 			AdditionalPropertiesForReceipt.Add("IOSPlugin", Path.Combine(ModuleDirectory, "Stash_UPL_iOS.xml"));
 
 			PrivateIncludePaths.AddRange(new string[] { Path.Combine(ModuleDirectory, "Private", "IOS") });
 
-			// Required Apple frameworks for StashNative SDK
 			PublicFrameworks.AddRange(new string[]
 			{
 				"UIKit",
 				"Foundation",
-				"CoreGraphics",
 				"WebKit",
 				"SafariServices",
-				"QuartzCore",
 			});
 
-			// Pre-built StashNative XCFramework (device slice only).
-			// The bundle also ships ios-arm64_x86_64-simulator, but UE iOS packaging here targets
-			// physical devices. Wiring the simulator slice would require selecting that path when
-			// Target.Platform is IOS and the build is for the Xcode simulator — not done today.
-			string XCFrameworkPath = Path.Combine(ThirdPartyPath, "iOS", "StashNative.xcframework");
-			if (Directory.Exists(XCFrameworkPath))
+			// Prebuilt StashNative xcframework, device slice. StashNative is a dynamic framework, so it
+			// is copied into the app bundle (bCopyFramework) and signed with the app. UE iOS builds
+			// here target devices; the simulator slice is not wired.
+			string FrameworkPath = Path.Combine(ThirdPartyPath, "iOS", "StashNative.xcframework", "ios-arm64", "StashNative.framework");
+			if (Directory.Exists(FrameworkPath))
 			{
-				string FrameworkPath = Path.Combine(XCFrameworkPath, "ios-arm64", "StashNative.framework");
 				PublicAdditionalFrameworks.Add(new Framework("StashNative", FrameworkPath, null, true));
-
-				string HeaderPath = Path.Combine(FrameworkPath, "Headers");
-				PublicIncludePaths.Add(HeaderPath);
+				PublicIncludePaths.Add(Path.Combine(FrameworkPath, "Headers"));
 			}
 		}
 	}

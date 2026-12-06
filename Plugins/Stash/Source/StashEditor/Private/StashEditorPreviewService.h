@@ -1,39 +1,68 @@
 // Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.0.0)
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "StashEditorPreviewBridge.h"
 #include "StashEditorSettings.h"
-#include "StashBlueprint.h"
 
+/** State of the one preview presentation (card, scanner or browser), plus device-scoped settings. */
 struct FStashPreviewSession
 {
 	bool bIsOpen = false;
-	bool bIsPurchaseProcessing = false;
-	bool bLandscapeLockWhenCardClosed = false;
-	bool bKeepAliveEnabled = false;
-	bool bForcePortraitLayout = false;
-	bool bAllowDismiss = true;
-	/** Platform of the selected preview device; drives Close Browser / back button / keep-alive semantics. */
+	/** Increments with every new presentation so panels can reset per-presentation view state. */
+	uint32 Serial = 0;
+	EStashPreviewPresentationMode PresentationMode = EStashPreviewPresentationMode::Card;
+	/** Card page or standalone browser URL. */
+	FString CurrentUrl;
+	FStashCardConfig CardConfig;
+	/** window.stash_sdk.lock(): blocks user dismissal and window.close(); Is Purchase Processing reports it. */
+	bool bLocked = false;
+	/** Browser that checkout opened over the card with externalBrowser(url, {keepOpen: true}). */
+	bool bOverlayBrowserOpen = false;
+	FString OverlayBrowserUrl;
+	FStashScannerConfig ScannerConfig;
+	/** Simulated scan accepted: the scanner shows its Connected text until it closes. */
+	bool bScannerConnected = false;
+	bool bScannerCameraDenied = false;
+	double LoadStartSeconds = 0.0;
+	bool bPageLoadedFired = false;
+
+	/** Platform of the selected preview device; drives Close Browser, the back button and keep-alive. */
 	EStashPreviewPlatform ActivePlatform = EStashPreviewPlatform::iOS;
 	/** Simulated soft keyboard (driven by checkout page focus events or the manual toggle). */
 	bool bKeyboardVisible = false;
 	FString KeyboardInputType;
+	bool bKeepAliveEnabled = false;
 	FStashKeepAliveConfig KeepAliveConfig;
+	/** Android backdrop for the next portrait card; the card consumes it. */
 	TArray<uint8> BackdropBytes;
-	FString CurrentUrl;
-	EStashPreviewPresentationMode PresentationMode = EStashPreviewPresentationMode::Card;
-	FStashCardConfig CardConfig;
-	FStashModalConfig ModalConfig;
-	double LoadStartSeconds = 0.0;
-	bool bPageLoadedFired = false;
+
+	bool IsCardOpen() const { return bIsOpen && PresentationMode == EStashPreviewPresentationMode::Card; }
+	bool IsScannerOpen() const { return bIsOpen && PresentationMode == EStashPreviewPresentationMode::Scanner; }
+	/** A browser is on screen: the standalone browser, or the keepOpen browser over the card. */
+	bool IsBrowserSurfaceOpen() const
+	{
+		return bIsOpen && (PresentationMode == EStashPreviewPresentationMode::Browser || bOverlayBrowserOpen);
+	}
+	bool WantsPortraitCard() const
+	{
+		return IsCardOpen() && CardConfig.OrientationPreference == EStashOrientationPreference::Portrait;
+	}
+	/** The player can close the card or scanner (drag, outside tap, Android Back). */
+	bool AllowsUserDismiss() const
+	{
+		return IsScannerOpen() || (IsCardOpen() && CardConfig.bAllowDismiss && !bLocked);
+	}
 };
 
 class SStashPreviewPanel;
 
 /**
- * Editor-only service: session state, bridge implementation, and preview panel hosting.
+ * Editor-only service: owns the preview session, implements the runtime bridge, and hosts the preview
+ * panels. Game thread only; events reach the game through UStashBlueprint::Handle*.
  */
 class FStashEditorPreviewService : public IStashEditorPreviewBridge, public TSharedFromThis<FStashEditorPreviewService>
 {
@@ -42,15 +71,17 @@ public:
 
 	FStashEditorPreviewService() = default;
 
+	// IStashEditorPreviewBridge
 	virtual bool IsAvailable() const override;
 	virtual bool OpenCard(const FString& URL, const FStashCardConfig& Config) override;
-	virtual bool OpenModal(const FString& URL, const FStashModalConfig& Config) override;
 	virtual bool OpenBrowser(const FString& URL) override;
+	virtual bool OpenScanner(const FStashScannerConfig& Config) override;
 	virtual bool CloseBrowser() override;
-	virtual bool DismissCard() override;
-	virtual bool IsCardOpen() const override;
+	virtual bool DismissBrowser() override;
+	virtual bool Dismiss() override;
+	virtual bool ResetPresentationState() override;
+	virtual bool IsCurrentlyPresented() const override;
 	virtual bool IsPurchaseProcessing() const override;
-	virtual void SetLandscapeLockWhenCardClosed(bool bEnable) override;
 	virtual void SetAndroidKeepAliveEnabled(bool bEnabled) override;
 	virtual void SetAndroidKeepAliveConfig(const FStashKeepAliveConfig& Config) override;
 	virtual void SetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes) override;
@@ -58,15 +89,15 @@ public:
 
 	void RegisterPreviewPanel(const TSharedPtr<SStashPreviewPanel>& Panel);
 	void UnregisterPreviewPanel(const TSharedPtr<SStashPreviewPanel>& Panel);
-
 	const FStashPreviewSession& GetSession() const { return Session; }
-	FStashPreviewSession& GetMutableSession() { return Session; }
 
-	/** Parses, deduplicates, and dispatches a preview callback URL from any bridge (CEF scheme, console, navigation). */
+	/** Drops repeated deliveries of one page call and handles the rest on a later game-thread tick. */
 	bool DispatchPreviewCallbackUrl(const FString& Url);
+	void NotifyLoadStarted();
 	void NotifyLoadCompleted();
-	void NotifyLoadError();
-	void SetCardSheetExpandedFromSdk(bool bExpanded);
+	/** Load failure or the 15-second load timeout: closes the card and fires On Network Error. */
+	void NotifyLoadFailed();
+
 	/** Panel writes through the platform of the selected device preset. */
 	void SetActivePlatform(EStashPreviewPlatform Platform);
 	/** Panel writes through the selected device's mobile emulation params; the CEF request-context delegate reads these. */
@@ -74,49 +105,56 @@ public:
 	const FString& GetPreviewUserAgent() const { return PreviewUserAgent; }
 	bool IsPreviewMobile() const { return bPreviewMobile; }
 	const FString& GetPreviewPlatformHint() const { return PreviewPlatformHint; }
-	/** Simulated Android back gesture: hides the keyboard first, then dismisses like the device back button. */
-	void HandleAndroidBack();
 	void SetKeyboardVisible(bool bVisible, const FString& InputType);
-	void SimulatePaymentSuccess();
-	void SimulatePaymentFailure();
-	void SimulatePurchaseProcessing();
-	void SimulateProcessingCompleted();
-	void SimulateOptInResponse(const FString& OptInType);
-	void SimulateDismiss();
+
+	/** Player dismissal of the card or scanner (drag, outside tap, panel button). Ignored when not allowed. */
+	void HandleUserDismiss();
+	/** Simulated Android back: hides the keyboard first, then closes the browser, scanner or card. */
+	void HandleAndroidBack();
+	/** The browser's Done or close button. */
+	void HandleBrowserCloseButton();
+
+	// Page events, from the injected window.stash_sdk or the panel's simulate buttons.
+	void HandlePaymentSuccess(const FString& Order);
+	void HandlePaymentFailure();
+	void SetLocked(bool bLocked);
+	void SimulateNetworkError();
+	void SimulateQrCodeScan(const FString& Content);
+	void SimulateCameraPermissionDenied();
 
 	void EnsurePreviewTabOpen();
-
 	/** Pure predicate: preview is enabled in settings and a WebBrowser module is available in this build. Warns once. */
 	bool IsPreviewEnabled() const;
-	/** Loads the WebBrowser module on demand (mutating). Called from PrepareSession. */
-	void EnsureWebBrowserLoaded();
-	bool PrepareSession(const FString& URL, EStashPreviewPresentationMode Mode);
-	void CommitSession();
-	void EndSession(bool bFireDismiss);
-	/** Clears transient session flags (processing, keyboard) without ending the session — used on BeginPIE. */
+	/** Clears transient state (lock, keyboard) without ending the session. Used on Begin PIE. */
 	void ResetTransientSessionState();
 	void RefreshAllPanels();
-	FString NormalizeUrl(const FString& URL) const;
 
 private:
-	/** Dispatches an already-parsed preview callback to the matching Handle... broadcast; gates terminal branches on the open session. */
 	void HandleCallback(const FString& Path, const FString& Query);
-	/** If a purchase is processing, clears the flag and fires the processing-completed callback (shared by payment success/failure). */
-	void FinishProcessingIfActive();
-	/** Resets the per-session and rolling-time callback dedup state. */
-	void ResetCallbackDedup();
+	void HandlePageClose();
+	void HandleExternalBrowser(const FString& Url, bool bKeepOpen);
+	void HandleOpenLink(const FString& Url);
+	void SetCardExpanded(bool bExpanded);
+	/** Loads the WebBrowser module on demand. */
+	void EnsureWebBrowserLoaded();
+	/** Starts a presentation. Ignored, with a log line, while another one is open. */
+	bool BeginSession(EStashPreviewPresentationMode Mode, const FString& Url, const TCHAR* Caller);
+	/** Closes the presentation, runs Notify (the Handle* calls), then releases the pinned callback world. */
+	void EndSession(TFunctionRef<void()> Notify);
+	void EndSessionSilently();
+	void CloseSessionState();
+	/** Clears the PIE world pinned for callbacks once the queued events have run, unless a new presentation pinned it again. */
+	void ReleaseCallbackWorldWhenIdle();
+	void CancelScannerTimer();
+	FString NormalizeUrl(const FString& URL) const;
 
 	FStashPreviewSession Session;
 	TArray<TWeakPtr<SStashPreviewPanel>> PreviewPanels;
+	/** Call ids already handled in the current presentation; each page call arrives on up to three channels. */
+	TSet<FString> DispatchedCallbackIds;
+	FTSTicker::FDelegateHandle ScannerTimerHandle;
 
-	/** Rolling-time dedup for repeatable (non-terminal) callback keys arriving on multiple channels. */
-	FString LastPreviewCallbackDedupKey;
-	double LastPreviewCallbackTime = -1.0;
-	static constexpr double PreviewCallbackDedupSeconds = 0.25;
-	/** Session-scoped dedup: each terminal callback key (paymentSuccess/paymentFailure/optin/externalBrowser) fires at most once per session. */
-	TSet<FString> DispatchedTerminalKeys;
-
-	/** Mobile emulation for the CEF webview — device-scoped (not per session), read by the request-context header injector. */
+	/** Mobile emulation for the CEF webview, device-scoped, read by the request-context header injector. */
 	FString PreviewUserAgent;
 	bool bPreviewMobile = true;
 	FString PreviewPlatformHint = TEXT("iOS");

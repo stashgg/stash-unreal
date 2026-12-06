@@ -1,37 +1,42 @@
 // Copyright Stash. All Rights Reserved.
-// Editor preview bridge — runtime stub; StashEditor registers the real implementation.
+// Stash Unreal Engine SDK - Editor preview bridge (Stash Native 3.0.0). Runtime stub; StashEditor
+// registers the implementation.
 
 #pragma once
 
 #include "CoreMinimal.h"
-#include "StashBlueprint.h"
+#include "StashTypes.h"
 
-/** Card, modal, or full-bleed browser presentation in the editor preview. */
+/** What the editor preview shows: a checkout card, the QR scanner, or the full-screen browser. */
 enum class EStashPreviewPresentationMode : uint8
 {
 	Card,
-	Modal,
+	Scanner,
 	Browser
 };
 
 /**
  * Editor-only preview implementation registered by StashEditor at module startup.
- * Keeps UnrealEd / WebBrowser out of the Stash runtime module.
+ * Keeps UnrealEd and WebBrowser out of the Stash runtime module. All calls run on the game thread.
  */
 class STASH_API IStashEditorPreviewBridge
 {
 public:
 	virtual ~IStashEditorPreviewBridge() = default;
 
+	/** True when a new preview session can open now (gates the Open* calls). */
 	virtual bool IsAvailable() const = 0;
 	virtual bool OpenCard(const FString& URL, const FStashCardConfig& Config) = 0;
-	virtual bool OpenModal(const FString& URL, const FStashModalConfig& Config) = 0;
 	virtual bool OpenBrowser(const FString& URL) = 0;
+	virtual bool OpenScanner(const FStashScannerConfig& Config) = 0;
+	/** Closes the preview browser and fires On Browser Dismissed. */
 	virtual bool CloseBrowser() = 0;
-	virtual bool DismissCard() = 0;
-	virtual bool IsCardOpen() const = 0;
+	/** Closes the preview browser without an event. */
+	virtual bool DismissBrowser() = 0;
+	virtual bool Dismiss() = 0;
+	virtual bool ResetPresentationState() = 0;
+	virtual bool IsCurrentlyPresented() const = 0;
 	virtual bool IsPurchaseProcessing() const = 0;
-	virtual void SetLandscapeLockWhenCardClosed(bool bEnable) = 0;
 	virtual void SetAndroidKeepAliveEnabled(bool bEnabled) = 0;
 	virtual void SetAndroidKeepAliveConfig(const FStashKeepAliveConfig& Config) = 0;
 	virtual void SetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes) = 0;
@@ -46,20 +51,20 @@ public:
 	static void Unregister();
 
 	static bool TryOpenCard(const FString& URL, const FStashCardConfig& Config = FStashCardConfig());
-	static bool TryOpenModal(const FString& URL, const FStashModalConfig& Config = FStashModalConfig());
 	static bool TryOpenBrowser(const FString& URL);
+	static bool TryOpenScanner(const FStashScannerConfig& Config = FStashScannerConfig());
 	static bool TryCloseBrowser();
-	static bool TryDismissCard();
-	static bool TryIsCardOpen();
+	static bool TryDismissBrowser();
+	static bool TryDismiss();
+	static bool TryResetPresentationState();
+	static bool TryIsCurrentlyPresented();
 	static bool TryIsPurchaseProcessing();
-	static void TrySetLandscapeLockWhenCardClosed(bool bEnable);
 	static void TrySetAndroidKeepAliveEnabled(bool bEnabled);
 	static void TrySetAndroidKeepAliveConfig(const FStashKeepAliveConfig& Config);
 	static void TrySetAndroidCheckoutBackdropBytes(const TArray<uint8>& ImageBytes);
 	static void TryClearAndroidCheckoutBackdrop();
 
 private:
-	// Returns the registered bridge pinned to a strong ref, or null. Callers must keep the
-	// returned TSharedPtr alive for the whole call so the bridge can't be destroyed mid-use.
+	/** The registered bridge pinned to a strong ref, or null. Keep it alive for the whole call. */
 	static TSharedPtr<IStashEditorPreviewBridge> GetBridge();
 };
