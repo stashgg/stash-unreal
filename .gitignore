@@ -5,6 +5,15 @@ Build/
 !/Build/
 /Build/*
 !/Build/BatchFiles/
+# and the app icons (Android launcher icons, iOS asset catalog); generated Java sources stay ignored
+!/Build/Android/
+/Build/Android/*
+!/Build/Android/res/
+!/Build/IOS/
+/Build/IOS/*
+!/Build/IOS/Resources/
+/Build/IOS/Resources/*
+!/Build/IOS/Resources/Assets.xcassets/
 Intermediate/
 
 DerivedDataCache/
