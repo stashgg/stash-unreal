@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - iOS bridge to Stash Native (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - iOS bridge to Stash Native (Stash Native 3.1.0)
 //
 // Forwards game-thread calls to StashNative on the main thread and delegate callbacks back to
 // UStashBlueprint::Handle*, which copies each payload and queues it for the game thread.
@@ -264,6 +264,7 @@ namespace StashIOS
 		NativeConfig.calloutSubtitle = ToNSStringOrNil(Config.CalloutSubtitle);
 		NativeConfig.cameraUnavailableText = ToNSStringOrNil(Config.CameraUnavailableText);
 		NativeConfig.connectedText = ToNSStringOrNil(Config.ConnectedText);
+		NativeConfig.invalidCodeText = ToNSStringOrNil(Config.InvalidCodeText);
 		NativeConfig.showCallout = Config.bShowCallout;
 		OpenOnMain(^{
 			[[StashNative sharedInstance] openScannerFromViewController:Presenter() config:NativeConfig];

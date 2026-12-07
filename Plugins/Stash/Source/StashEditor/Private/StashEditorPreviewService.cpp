@@ -1,10 +1,11 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.1.0)
 
 #include "StashEditorPreviewService.h"
 #include "SStashPreviewPanel.h"
 #include "StashEditorPreviewTab.h"
 #include "StashPreviewCallbackUrl.h"
+#include "StashPreviewLinkingCode.h"
 #include "StashEditorLog.h"
 #include "StashBlueprint.h"
 #include "StashEditorSettings.h"
@@ -17,6 +18,8 @@ namespace
 {
 	/** Scanner shows its Connected text this long before it closes and reports the scan. */
 	constexpr float ScannerConnectedSeconds = 0.8f;
+	/** Native shows the invalid code text until no invalid code has been read for 2.5 seconds. */
+	constexpr float ScannerInvalidCodeSeconds = 2.5f;
 
 	bool IsWebUrl(const FString& Url)
 	{
@@ -111,6 +114,7 @@ bool FStashEditorPreviewService::BeginSession(EStashPreviewPresentationMode Mode
 	Session.OverlayBrowserUrl.Reset();
 	Session.bScannerConnected = false;
 	Session.bScannerCameraDenied = false;
+	Session.bScannerInvalidCode = false;
 	Session.bKeyboardVisible = false;
 	Session.KeyboardInputType.Reset();
 	Session.LoadStartSeconds = FApp::GetCurrentTime();
@@ -136,6 +140,7 @@ void FStashEditorPreviewService::CloseSessionState()
 	Session.OverlayBrowserUrl.Reset();
 	Session.bScannerConnected = false;
 	Session.bScannerCameraDenied = false;
+	Session.bScannerInvalidCode = false;
 	Session.bKeyboardVisible = false;
 	Session.KeyboardInputType.Reset();
 	RefreshAllPanels();
@@ -187,6 +192,16 @@ void FStashEditorPreviewService::CancelScannerTimer()
 	{
 		FTSTicker::GetCoreTicker().RemoveTicker(ScannerTimerHandle);
 		ScannerTimerHandle.Reset();
+	}
+	CancelScannerInvalidCodeTimer();
+}
+
+void FStashEditorPreviewService::CancelScannerInvalidCodeTimer()
+{
+	if (ScannerInvalidCodeTimerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(ScannerInvalidCodeTimerHandle);
+		ScannerInvalidCodeTimerHandle.Reset();
 	}
 }
 
@@ -747,12 +762,35 @@ void FStashEditorPreviewService::SimulateQrCodeScan(const FString& Content)
 	{
 		return;
 	}
+	TWeakPtr<FStashEditorPreviewService> WeakThis = AsShared();
+	FString Code;
+	if (!StashPreviewLinkingCode::FromContent(Content, Code))
+	{
+		// Native keeps scanning and fires nothing for QR codes that are not linking codes.
+		Session.bScannerInvalidCode = true;
+		RefreshAllPanels();
+		CancelScannerInvalidCodeTimer();
+		ScannerInvalidCodeTimerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+			[WeakThis](float)
+			{
+				const TSharedPtr<FStashEditorPreviewService> This = WeakThis.Pin();
+				if (This.IsValid())
+				{
+					This->ScannerInvalidCodeTimerHandle.Reset();
+					This->Session.bScannerInvalidCode = false;
+					This->RefreshAllPanels();
+				}
+				return false;
+			}), ScannerInvalidCodeSeconds);
+		return;
+	}
+	CancelScannerInvalidCodeTimer();
+	Session.bScannerInvalidCode = false;
 	Session.bScannerConnected = true;
 	RefreshAllPanels();
 	const uint32 ScanSerial = Session.Serial;
-	TWeakPtr<FStashEditorPreviewService> WeakThis = AsShared();
 	ScannerTimerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
-		[WeakThis, ScanSerial, Content](float)
+		[WeakThis, ScanSerial, Code](float)
 		{
 			const TSharedPtr<FStashEditorPreviewService> This = WeakThis.Pin();
 			if (This.IsValid())
@@ -762,7 +800,7 @@ void FStashEditorPreviewService::SimulateQrCodeScan(const FString& Content)
 				This->ScannerTimerHandle.Reset();
 				if (This->Session.IsScannerOpen() && This->Session.Serial == ScanSerial)
 				{
-					This->EndSession([&Content]() { UStashBlueprint::HandleQrCodeScanned(Content); });
+					This->EndSession([&Code]() { UStashBlueprint::HandleQrCodeScanned(Code); });
 				}
 			}
 			return false;

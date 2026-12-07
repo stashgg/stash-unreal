@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Blueprint API (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Blueprint API (Stash Native 3.1.0)
 //
 // Each call goes to the iOS bridge (StashIOSBridge.mm), the Android bridge (StashHelper.java through
 // JNI), or in the editor to the Stash Preview tab. Events come back through StashBlueprintCallbacks.cpp.
@@ -121,13 +121,15 @@ FStashBrowserConfig UStashBlueprint::MakeStashBrowserConfig(EStashOrientationPre
 	return Config;
 }
 
+// InvalidCodeText comes after bShowCallout so C++ calls written for 3.0.0 keep compiling.
 FStashScannerConfig UStashBlueprint::MakeStashScannerConfig(
 	FString HeaderText,
 	FString CalloutTitle,
 	FString CalloutSubtitle,
 	FString CameraUnavailableText,
 	FString ConnectedText,
-	bool bShowCallout)
+	bool bShowCallout,
+	FString InvalidCodeText)
 {
 	FStashScannerConfig Config;
 	Config.HeaderText = MoveTemp(HeaderText);
@@ -135,6 +137,7 @@ FStashScannerConfig UStashBlueprint::MakeStashScannerConfig(
 	Config.CalloutSubtitle = MoveTemp(CalloutSubtitle);
 	Config.CameraUnavailableText = MoveTemp(CameraUnavailableText);
 	Config.ConnectedText = MoveTemp(ConnectedText);
+	Config.InvalidCodeText = MoveTemp(InvalidCodeText);
 	Config.bShowCallout = bShowCallout;
 	return Config;
 }
@@ -335,6 +338,7 @@ void UStashBlueprint::OpenScannerWithConfig(const FStashScannerConfig& Config)
 		Config.CalloutSubtitle,
 		Config.CameraUnavailableText,
 		Config.ConnectedText,
+		Config.InvalidCodeText,
 		Config.bShowCallout);
 #else
 #if WITH_EDITOR

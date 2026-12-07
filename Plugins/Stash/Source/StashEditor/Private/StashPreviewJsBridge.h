@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview page scripts and the window.stash_sdk shim (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview page scripts and the window.stash_sdk shim (Stash Native 3.1.0)
 
 #pragma once
 
@@ -266,7 +266,7 @@ namespace StashPreviewJsBridge
 	}
 
 	/**
-	 * window.stash_sdk as Stash Native 3.0.0 injects it into the checkout card (docs/stash-sdk-js.md).
+	 * window.stash_sdk as Stash Native 3.1.0 injects it into the checkout card (docs/stash-sdk-js.md).
 	 * Each call goes to the host twice, as a console message and as a stash-unreal-preview:// navigation;
 	 * the per-call id lets the host drop the second copy, so repeated payment events stay distinct.
 	 * Injected into the card page only: the system browser gets no bridge on device either.

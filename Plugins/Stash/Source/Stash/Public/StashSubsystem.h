@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Game Instance Subsystem with the Stash events (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Game Instance Subsystem with the Stash events (Stash Native 3.1.0)
 
 #pragma once
 
@@ -60,7 +60,11 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashBrowserDismissed OnBrowserDismissed;
 
-	/** The scanner read a QR code. Fired once with the unmodified payload, after the scanner has closed. */
+	/**
+	 * The scanner read a webshop linking QR code. Content is the linking code only, read from the shop's
+	 * linking page URL or from the game's deep link. Fired once, after the scanner has closed. Other QR
+	 * codes keep the scanner open, show Invalid Code Text and do not fire this.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Stash")
 	FOnStashQrCodeScanned OnQrCodeScanned;
 

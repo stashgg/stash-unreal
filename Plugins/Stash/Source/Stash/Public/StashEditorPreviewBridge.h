@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview bridge (Stash Native 3.0.0). Runtime stub; StashEditor
+// Stash Unreal Engine SDK - Editor preview bridge (Stash Native 3.1.0). Runtime stub; StashEditor
 // registers the implementation.
 
 #pragma once

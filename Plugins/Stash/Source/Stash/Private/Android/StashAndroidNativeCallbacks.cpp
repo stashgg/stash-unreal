@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Android JNI callbacks from StashHelper.java (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Android JNI callbacks from StashHelper.java (Stash Native 3.1.0)
 //
 // Each function matches a private static native method in StashHelper.java. They run on the Android
 // main thread; UStashBlueprint::Handle* copies the payload and queues the event for the game thread.

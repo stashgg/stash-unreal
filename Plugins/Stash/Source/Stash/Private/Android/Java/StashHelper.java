@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Android bridge to Stash Native (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Android bridge to Stash Native (Stash Native 3.1.0)
 
 package com.Plugins.Stash;
 
@@ -164,13 +164,14 @@ public final class StashHelper {
 
     /** Empty strings keep the SDK's built-in text. */
     public static void openScanner(Activity activity, String headerText, String calloutTitle, String calloutSubtitle,
-            String cameraUnavailableText, String connectedText, boolean showCallout) {
+            String cameraUnavailableText, String connectedText, String invalidCodeText, boolean showCallout) {
         StashNative.ScannerConfig config = new StashNative.ScannerConfig();
         config.headerText = emptyToNull(headerText);
         config.calloutTitle = emptyToNull(calloutTitle);
         config.calloutSubtitle = emptyToNull(calloutSubtitle);
         config.cameraUnavailableText = emptyToNull(cameraUnavailableText);
         config.connectedText = emptyToNull(connectedText);
+        config.invalidCodeText = emptyToNull(invalidCodeText);
         config.showCallout = showCallout;
         open("openScanner", () -> StashNative.getInstance().openScanner(activity, config));
     }

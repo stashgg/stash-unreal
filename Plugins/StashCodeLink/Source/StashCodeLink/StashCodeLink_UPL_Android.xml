@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Stash CodeLink for Android (Stash Native 3.0.0). Adds the StashNativeCodeLink AAR and the libraries
-  it needs, matching stash-native 3.0.0 Android/stashnative-codelink/build.gradle. A file-based AAR
+  Stash CodeLink for Android (Stash Native 3.1.0). Adds the StashNativeCodeLink AAR and the libraries
+  it needs, matching stash-native 3.1.0 Android/stashnative-codelink/build.gradle. A file-based AAR
   carries no Maven metadata, so the dependencies are listed here. The AAR's manifest merges the
   CAMERA permission and optional camera features into the game.
   Requires the Stash plugin, whose UPL adds the core AAR and the flatDir 'libs' repository.
@@ -12,7 +12,7 @@
   </init>
 
   <gradleCopies>
-    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNativeCodeLink-3.0.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNativeCodeLink.aar" />
+    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNativeCodeLink-3.1.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNativeCodeLink.aar" />
   </gradleCopies>
 
   <buildGradleAdditions>

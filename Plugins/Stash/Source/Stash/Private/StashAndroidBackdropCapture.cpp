@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Android portrait checkout backdrop capture (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Android portrait checkout backdrop capture (Stash Native 3.1.0)
 //
 // Captures the game viewport through the engine's screenshot path (FScreenshotRequest and
 // UGameViewportClient::OnScreenshotCaptured), encodes it to JPEG off the game thread, and returns the

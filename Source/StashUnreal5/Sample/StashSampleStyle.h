@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Sample app look: the stash-unity test app's theme and the demo shop's art (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Sample app look: the stash-unity test app's theme and the demo shop's art (Stash Native 3.1.0)
 
 #pragma once
 

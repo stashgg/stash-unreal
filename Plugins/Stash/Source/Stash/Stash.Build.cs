@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Build Configuration (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Build Configuration (Stash Native 3.1.0)
 //
 // Runtime module only. The editor preview lives in the sibling StashEditor module (see
 // Plugins/Stash/Stash.uplugin). QR code linking is the optional StashCodeLink plugin.

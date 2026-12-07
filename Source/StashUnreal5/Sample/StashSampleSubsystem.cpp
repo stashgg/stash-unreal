@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Sample app: state, actions and Stash events (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Sample app: state, actions and Stash events (Stash Native 3.1.0)
 
 #include "StashSampleSubsystem.h"
 

@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "3.0.0",
+	"VersionName": "3.1.0",
 	"FriendlyName": "Stash Code Link",
 	"Description": "Optional QR code linking for the Stash plugin: adds the Stash Native CodeLink module, which lets Open Scanner scan Stash webshop QR codes. Adds the camera permission on Android; set a camera usage description on iOS.",
 	"Category": "Mobile",

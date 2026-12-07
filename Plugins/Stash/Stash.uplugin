@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "3.0.0",
+	"VersionName": "3.1.0",
 	"FriendlyName": "Stash",
 	"Description": "Stash Native for Unreal Engine: Stash Pay checkout, webshop account linking and the system browser on iOS and Android, through native cards with direct callbacks to your game. Add the optional StashCodeLink plugin for QR code linking.",
 	"Category": "Mobile",

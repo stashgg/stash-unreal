@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - CodeLink build configuration (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - CodeLink build configuration (Stash Native 3.1.0)
 //
 // Adds the optional Stash Native CodeLink module to iOS and Android builds. It has no API of its
 // own: with it in the build, UStashBlueprint::OpenScanner can scan QR codes. Without it the scanner
