@@ -111,6 +111,7 @@ private:
 	void CardEnded(const FString& Text);
 	TArray<FStashShopGrant> Grant(const FStashShopProduct& Product);
 	static FStashSampleInstance TestInstance();
+	void ApplyOrientation() const;
 	bool Tick(float DeltaTime);
 	void LoadTextures();
 

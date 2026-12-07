@@ -30,6 +30,8 @@ public class StashUnreal5 : ModuleRules
         // Sample-only: example keep-alive notification icons (StashUnrealSample/Android/res/drawable/)
         if (Target.Platform == UnrealTargetPlatform.Android)
         {
+            // The sample's rotation setting calls the game activity (Settings > Lock app to landscape).
+            PrivateDependencyModuleNames.Add("Launch");
             AdditionalPropertiesForReceipt.Add(
                 "AndroidPlugin",
                 Path.Combine(ModuleDirectory, "StashUnreal5_UPL_Android.xml"));

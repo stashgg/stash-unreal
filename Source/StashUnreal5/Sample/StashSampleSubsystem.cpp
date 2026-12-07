@@ -5,6 +5,10 @@
 
 #include "Dom/JsonObject.h"
 #include "HAL/PlatformMisc.h"
+#if PLATFORM_ANDROID
+#include "Android/AndroidApplication.h"
+#include "Android/AndroidJNI.h"
+#endif
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -105,6 +109,9 @@ bool UStashSampleSubsystem::Tick(float)
 		return true;
 	}
 	ShowSampleUI();
+#if PLATFORM_ANDROID
+	ApplyOrientation();
+#endif
 	return false;
 }
 
@@ -261,9 +268,23 @@ void UStashSampleSubsystem::GenerateWebshop(TFunction<void(const FString&)> Open
 
 void UStashSampleSubsystem::SetLockLandscape(bool bLock)
 {
-	// As in the Unity sample: lock to one landscape orientation, or rotate with the device again.
 	bLockLandscape = bLock;
-	FPlatformMisc::SetAllowedDeviceOrientation(bLock ? EDeviceScreenOrientation::LandscapeLeft : EDeviceScreenOrientation::FullSensor);
+	ApplyOrientation();
+}
+
+void UStashSampleSubsystem::ApplyOrientation() const
+{
+	// As in the Unity sample: lock to one landscape orientation, or rotate with the device again.
+#if PLATFORM_ANDROID
+	// Android rotates like Unity's auto-rotation: with the device, unless the user turned auto-rotate off
+	// (ActivityInfo SCREEN_ORIENTATION_FULL_USER = 13, SCREEN_ORIENTATION_LANDSCAPE = 0).
+	if (JNIEnv* Env = FAndroidApplication::GetJavaEnv())
+	{
+		FJavaWrapper::CallVoidMethod(Env, FJavaWrapper::GameActivityThis, FJavaWrapper::AndroidThunkJava_SetOrientation, jint(bLockLandscape ? 0 : 13));
+	}
+#else
+	FPlatformMisc::SetAllowedDeviceOrientation(bLockLandscape ? EDeviceScreenOrientation::LandscapeLeft : EDeviceScreenOrientation::FullSensor);
+#endif
 }
 
 FString UStashSampleSubsystem::SdkVersion() const
