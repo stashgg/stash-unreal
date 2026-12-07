@@ -6,6 +6,9 @@
 #import <UIKit/UIKit.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <sys/sysctl.h>
 
 namespace
 {
@@ -52,4 +55,21 @@ FMargin StashSampleSafeArea::PixelInsets()
 bool StashSampleSafeArea::IsNative()
 {
 	return true;
+}
+
+bool StashSampleSafeArea::IsPhone()
+{
+	// The hardware model ("iPhone18,1", "iPad16,3") rather than UIKit's idiom: it can be read on the game thread.
+	// The Simulator reports the Mac's model and names the simulated device in its environment.
+	static const bool bPhone = []
+	{
+		if (const char* Simulated = std::getenv("SIMULATOR_MODEL_IDENTIFIER"))
+		{
+			return std::strncmp(Simulated, "iPhone", 6) == 0;
+		}
+		char Model[64] = {};
+		size_t Length = sizeof(Model) - 1;
+		return sysctlbyname("hw.machine", Model, &Length, nullptr, 0) == 0 && std::strncmp(Model, "iPhone", 6) == 0;
+	}();
+	return bPhone;
 }

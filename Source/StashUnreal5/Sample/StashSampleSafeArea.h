@@ -20,4 +20,7 @@ namespace StashSampleSafeArea
 
 	/** True where PixelInsets is the source of truth (iOS). */
 	bool IsNative();
+
+	/** True on an iPhone, including in the Simulator; false on iPad and on other platforms. */
+	bool IsPhone();
 }
