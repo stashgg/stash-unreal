@@ -55,12 +55,12 @@ Open `StashUnreal5.uproject` in Unreal Engine 5.8, open the map `Content/StashUn
 
 - **Test**: opens the checkout card, the in-game browser and the QR scanner, with the native test page (`https://test.stashpreview.com/`) or a generated link. Every Stash event shows up as a callback chip.
 - **Settings**: the card, browser and scanner options, and **Lock app to landscape**.
-- **Sample Shop**: a mock game store with four bundles. A purchase signs a checkout link with the selected instance, opens it in the checkout card with the Settings tab's card options, and adds the items to a saved inventory.
+- **Sample Shop**: a mock game store with four bundles. A purchase signs a checkout link with the selected instance, opens it in the checkout card with the Settings tab's card options, and adds the items to a saved inventory. With an instance that has no App ID or secret it opens the test page instead, whose buttons report each payment result.
 - **Instances**: App ID and ingress secret pairs from Stash Studio. The sample signs its checkout and webshop links with the selected one. It ships the Howling Woods test instance that every Stash sample uses, selected on first launch; instances you add stay on the device. **Paste** imports instances exported from the native sample.
 
 The app's UI is C++ in `Source/StashUnreal5/Sample`; the Stash calls and events are in `StashSampleSubsystem.cpp`. For Blueprint, `Content/StashUnrealSample/Blueprints/WBP_StashUI` wires every Stash node and event. The app no longer shows it, but you can open it to see or copy the graph. The ingress secret belongs on your backend: the sample signs links on the device only so it can run without one.
 
-The sample rotates with the device and lays out for phones and tablets in either orientation. With **Lock app to landscape** on it behaves like a landscape-only game, which is the case portrait checkout is for. It signs iOS builds with the Stash team; set your team under **Project Settings → Platforms → iOS** before packaging for your devices. The example keep-alive notification icon (`stash_icon`) ships in `StashUnrealSample/Android/res/drawable/` and is copied by the sample's own UPL, not by the plugin.
+The sample rotates with the device (on Android it follows the system auto-rotate setting) and lays out for phones and tablets in either orientation. With **Lock app to landscape** on it behaves like a landscape-only game, which is the case portrait checkout is for. It signs iOS builds with the Stash team; set your team under **Project Settings → Platforms → iOS** before packaging for your devices. The example keep-alive notification icon (`stash_icon`) ships in `StashUnrealSample/Android/res/drawable/` and is copied by the sample's own UPL, not by the plugin.
 
 ## Usage
 

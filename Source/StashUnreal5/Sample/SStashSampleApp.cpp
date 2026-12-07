@@ -3,7 +3,6 @@
 
 #include "SStashSampleApp.h"
 
-#include "Containers/Ticker.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
@@ -201,10 +200,11 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBox).HeightOverride_Lambda([this] { return St::S(48) + SafePadding(true, true).Top; })
-					.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+					SNew(SBox).HeightOverride_Lambda([this] { return Current == EScreen::Shop ? SafePadding(true, true).Top : St::S(48) + SafePadding(true, true).Top; })
+					.Visibility(EVisibility::HitTestInvisible)
 					[
-						SNew(SImage).Image(&Style->BarBrush)
+						// The shop's top bar continues up under the status bar in its own colour.
+						SNew(SImage).Image_Lambda([this] { return Current == EScreen::Shop ? &Style->ShopBarFill : &Style->BarBrush; })
 					]
 				]
 				+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
@@ -245,11 +245,22 @@ void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, 
 	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
 	LayoutScale = FMath::Max(Geometry.Scale, 0.01f);
 	UpdateLayout(FVector2D(Geometry.GetLocalSize()));
-	// The insets settle after the window appears and after rotations; re-read them now and then.
+	// Chips count down only while the game shows: on Android the game pauses behind the checkout, and the
+	// first frame after it would otherwise expire every chip that arrived meanwhile.
+	const float Step = FMath::Min(DeltaTime, 0.1f);
+	for (FChip& Chip : Chips)
+	{
+		Chip.Remaining -= Step;
+	}
+	if (Chips.RemoveAll([](const FChip& C) { return C.Remaining <= 0.f; }) > 0)
+	{
+		RefreshChips();
+	}
+	// The insets change with rotation and settle after the window appears; re-read them a few times a second.
 	if (StashSampleSafeArea::IsNative() && CurrentTime >= NextSafeAreaRefresh)
 	{
 		StashSampleSafeArea::Refresh();
-		NextSafeAreaRefresh = CurrentTime + 2.0;
+		NextSafeAreaRefresh = CurrentTime + 0.25;
 	}
 }
 
@@ -301,8 +312,7 @@ TSharedRef<SWidget> SStashSampleApp::SafeArea(TSharedRef<SWidget> Content, bool 
 {
 	if (StashSampleSafeArea::IsNative())
 	{
-		// The shop's top bar runs up under the status bar and pads itself.
-		return SNew(SBox).Padding_Lambda([this, bTop, bBottom] { return SafePadding(bTop && Current != EScreen::Shop, bBottom); })[Content];
+		return SNew(SBox).Padding_Lambda([this, bTop, bBottom] { return SafePadding(bTop, bBottom); })[Content];
 	}
 	return SNew(SSafeZone).PadTop(bTop).PadBottom(bBottom)[Content];
 }
@@ -431,22 +441,11 @@ void SStashSampleApp::AddChip(const FString& Text)
 	{
 		return;
 	}
-	const uint32 Id = NextChipId++;
-	Chips.Insert({Text, FDateTime::Now().ToString(TEXT("%H:%M:%S")), Id}, 0);
+	Chips.Insert({Text, FDateTime::Now().ToString(TEXT("%H:%M:%S")), NextChipId++, ChipSeconds}, 0);
 	if (Chips.Num() > MaxChips)
 	{
 		Chips.SetNum(MaxChips);
 	}
-	TWeakPtr<SStashSampleApp> Weak = SharedThis(this);
-	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Id](float)
-	{
-		if (TSharedPtr<SStashSampleApp> Self = Weak.Pin())
-		{
-			Self->Chips.RemoveAll([Id](const FChip& C) { return C.Id == Id; });
-			Self->RefreshChips();
-		}
-		return false;
-	}), ChipSeconds);
 	RefreshChips();
 }
 
@@ -1172,11 +1171,10 @@ TSharedRef<SWidget> SStashSampleApp::ShopScreen()
 			+ SOverlay::Slot()
 			[
 				SNew(SVerticalBox)
-				// Top bar: brand and inventory; it runs up under the status bar.
+				// Top bar: brand and inventory (the status bar area above it is filled in its colour).
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBorder).BorderImage(&Style->ShopBar)
-					.Padding_Lambda([this] { return FMargin(St::S(16), St::S(8) + SafePadding(true, false).Top / ShopScale, St::S(16), St::S(10)); })
+					SNew(SBorder).BorderImage(&Style->ShopBar).Padding(FMargin(St::S(16), St::S(8), St::S(16), St::S(10)))
 					[
 						SNew(SHorizontalBox)
 						// The Stash wordmark (2000 x 506).

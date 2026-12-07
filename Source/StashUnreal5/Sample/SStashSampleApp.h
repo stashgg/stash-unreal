@@ -27,7 +27,7 @@ public:
 	void Construct(const FArguments& InArgs);
 	virtual ~SStashSampleApp() override;
 
-	/** A timestamped row under the toolbar; tap to dismiss, gone after six seconds. */
+	/** A timestamped row under the toolbar; tap to dismiss, gone after six seconds on screen. */
 	void AddChip(const FString& Text);
 
 	/** The shop's purchase result dialog. */
@@ -112,6 +112,7 @@ private:
 		FString Text;
 		FString Time;
 		uint32 Id;
+		float Remaining;    // seconds left on screen
 	};
 	TArray<FChip> Chips;
 	uint32 NextChipId = 1;

@@ -52,6 +52,7 @@ struct FStashSampleStyle
 	FSlateRoundedBoxBrush TagProdBrush;
 	FSlateColorBrush BackgroundBrush;
 	FSlateColorBrush BarBrush;
+	FSlateColorBrush ShopBarFill;
 	FSlateColorBrush DimBrush;
 
 	FButtonStyle Button;

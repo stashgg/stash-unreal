@@ -527,9 +527,9 @@ void UStashSampleSubsystem::Buy(int32 ProductIndex)
 	PendingProduct = ProductIndex;
 	const FStashShopProduct& Product = Products()[ProductIndex];
 	const FStashSampleInstance* Instance = SelectedInstance();
-	if (!Instance)
+	if (!Instance || Instance->AppId.IsEmpty() || Instance->Secret.IsEmpty())
 	{
-		// Only when the selection is lost; the test page still shows the flow.
+		// An instance without credentials buys on the test page, whose buttons report each payment result.
 		OpenCard(TEXT("https://test.stashpreview.com/"));
 		return;
 	}
