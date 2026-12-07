@@ -12,6 +12,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSafeZone.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
@@ -181,6 +182,14 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 			SNew(SOverlay)
 			.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
 			+ SOverlay::Slot()[SNew(SImage).Image(&Style->SkyBrush)]
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(St::S(90), St::S(86), 0, 0))
+			[
+				SNew(SBox).WidthOverride(St::S(120)).HeightOverride(St::S(34))[SNew(SImage).Image(&Style->Cloud)]
+			]
+			+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(FMargin(0, St::S(120), St::S(70), 0))
+			[
+				SNew(SBox).WidthOverride(St::S(150)).HeightOverride(St::S(40))[SNew(SImage).Image(&Style->Cloud)]
+			]
 			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(-St::S(160), 0, St::S(260), -St::S(330)))
 			[
 				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillFar)]
@@ -363,7 +372,7 @@ TSharedRef<SWidget> SStashSampleApp::Toolbar()
 TSharedRef<SWidget> SStashSampleApp::TabBar()
 {
 	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	for (const EScreen Screen : {EScreen::Test, EScreen::Settings, EScreen::Instances, EScreen::Shop})
+	for (const EScreen Screen : {EScreen::Test, EScreen::Settings, EScreen::Shop, EScreen::Instances})
 	{
 		Row->AddSlot().FillWidth(1.f)
 		[
@@ -944,29 +953,34 @@ TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
 						GameLabel(FText::FromString(Product.Name), 15)
 					]
 				]
-				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, St::S(8), 0, 0))
+				// Square item slot with the icon inset to about 70%, never stretched.
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, St::S(4), 0, 0))
 				[
-					SNew(SBox).WidthOverride(St::S(72)).HeightOverride(St::S(72))
+					SNew(SBox).WidthOverride(St::S(84)).HeightOverride(St::S(84))
 					[
 						SNew(SOverlay)
 						+ SOverlay::Slot()[SNew(SImage).Image(Style->Image(Product.Slot))]
-						+ SOverlay::Slot().Padding(St::S(12))[SNew(SImage).Image(Style->Image(Product.Icon))]
+						+ SOverlay::Slot().Padding(St::S(84) * 0.15f)
+						[
+							SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(SImage).Image(Style->Image(Product.Icon))]
+						]
 					]
 				]
-				+ SVerticalBox::Slot().FillHeight(1.f).VAlign(VAlign_Center).Padding(FMargin(St::S(2), St::S(4)))
+				// The checkout variant the link asks for (demo store subhead).
+				+ SVerticalBox::Slot().FillHeight(1.f).VAlign(VAlign_Center).HAlign(HAlign_Center).Padding(FMargin(St::S(2), St::S(4)))
 				[
-					SNew(STextBlock).Text(FText::FromString(Product.Description)).Font(St::Font(11, true))
-					.ColorAndOpacity(St::Rgb(0x6E, 0x52, 0x30)).Justification(ETextJustify::Center).AutoWrapText(true)
+					SNew(STextBlock).Font(St::Font(13, true)).ColorAndOpacity(St::Rgb(0x6E, 0x52, 0x30))
+					.Text(FText::FromString(Product.Platform == TEXT("IOS") ? TEXT("Stripe-like UI") : TEXT("Galleon-like UI")))
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBox).HeightOverride(St::S(40))
+					SNew(SBox).HeightOverride(St::S(42))
 					[
-						SNew(SButton).ButtonStyle(&Style->GreenButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
+						SNew(SButton).ButtonStyle(&Style->YellowButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
 						.IsEnabled_Lambda([this, Index] { return !Sample.IsValid() || !Sample->IsBuying() || Sample->BuyingIndex() == Index; })
 						.OnClicked_Lambda([this, Index] { if (Sample.IsValid()) Sample->Buy(Index); return FReply::Handled(); })
 						[
-							SNew(STextBlock).Font(St::Font(16, true)).ColorAndOpacity(St::Rgb(0x0F, 0x4C, 0x2A))
+							SNew(STextBlock).Font(St::Font(18, true)).ColorAndOpacity(St::Rgb(0x7A, 0x4B, 0x00))
 							.ShadowOffset(FVector2D(0, St::S(1))).ShadowColorAndOpacity(FLinearColor(1, 1, 1, 0.4f))
 							.Text_Lambda([this, Index, Price] { return Sample.IsValid() && Sample->BuyingIndex() == Index ? FText::FromString(TEXT("...")) : Price; })
 						]
@@ -1178,21 +1192,26 @@ TSharedRef<SWidget> SStashSampleApp::ShopScreen()
 				SNew(SBorder).BorderImage(&Style->ShopBar).Padding(FMargin(St::S(16), St::S(8), St::S(16), St::S(10)))
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					// The Stash wordmark (2000 x 506).
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 					[
-						SNew(SBox).WidthOverride(St::S(30)).HeightOverride(St::S(30))[SNew(SImage).Image(Style->Image("stash_logo"))]
+						SNew(SBox).WidthOverride(St::S(30) * 2000.f / 506.f).HeightOverride(St::S(30))[SNew(SImage).Image(Style->Image("stash_wordmark"))]
 					]
-					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(St::S(10), 0))
+					+ SHorizontalBox::Slot().FillWidth(1.f)[SNew(SSpacer)]
+					// Inventory, once there is some (as in the demo store).
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 					[
-						Label(LOCTEXT("GameStore", "Stash Game Store"), 18, FLinearColor::White, true)
+						SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Gems > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							ShopCounter("gem_icon_128px", [S] { return S.IsValid() ? S->State()->Gems : 0; })
+						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 					[
-						ShopCounter("gem_icon_128px", [S] { return S.IsValid() ? S->State()->Gems : 0; })
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
-					[
-						ShopCounter("coin_icon_128px", [S] { return S.IsValid() ? S->State()->Boosters : 0; })
+						SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Boosters > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							ShopCounter("coin_icon_128px", [S] { return S.IsValid() ? S->State()->Boosters : 0; })
+						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 					[
@@ -1219,13 +1238,7 @@ TSharedRef<SWidget> SStashSampleApp::ShopScreen()
 				SNew(SBorder).BorderImage(&Style->ShopPill).Padding(FMargin(St::S(12), St::S(5)))
 				[
 					SNew(STextBlock).Font(St::Font(11, true)).ColorAndOpacity(St::Rgb(0xED, 0xE3, 0xFF))
-					.Text_Lambda([S, Version]
-					{
-						const bool bInstance = S.IsValid() && S->SelectedInstance();
-						const FString Mode = S.IsValid() && S->State()->bShopBrowserCheckout ? TEXT("browser") : TEXT("card");
-						return FText::FromString(FString::Printf(TEXT("Stash Native SDK %s  ·  %s checkout  ·  %s"), *Version, *Mode,
-							bInstance ? TEXT("links from the selected instance") : TEXT("test card (add an instance for real links)")));
-					})
+					.Text(FText::FromString(TEXT("Stash Native SDK ") + Version))
 				]
 			]
 		]

@@ -55,8 +55,8 @@ Open `StashUnreal5.uproject` in Unreal Engine 5.8, open the map `Content/StashUn
 
 - **Test**: opens the checkout card, the in-game browser and the QR scanner, with the native test page (`https://test.stashpreview.com/`) or a generated link. Every Stash event shows up as a callback chip.
 - **Settings**: the card, browser and scanner options.
-- **Instances**: App ID and ingress secret pairs from Stash Studio, saved on the device only. The sample signs its checkout and webshop links with the selected one. **Paste** imports instances exported from the native sample.
 - **Shop**: a mock game store that sells four bundles through a portrait checkout card or the browser, and adds the items to a saved inventory. Without an instance it opens the test page, which can report every result.
+- **Instances**: App ID and ingress secret pairs from Stash Studio, saved on the device only. The sample signs its checkout and webshop links with the selected one. **Paste** imports instances exported from the native sample.
 
 The app's UI is C++ in `Source/StashUnreal5/Sample`; the Stash calls and events are in `StashSampleSubsystem.cpp`. For Blueprint, `Content/StashUnrealSample/Blueprints/WBP_StashUI` wires every Stash node and event. The app no longer shows it, but you can open it to see or copy the graph. The ingress secret belongs on your backend: the sample signs links on the device only so it can run without one.
 

@@ -62,9 +62,10 @@ FStashSampleStyle::FStashSampleStyle(const UStashSampleSubsystem& Sample)
 	, BackgroundBrush(Background())
 	, BarBrush(Bar())
 	, DimBrush(FLinearColor(0, 0, 0, 0.55f))
-	, HillFar(Rounded(Rgb(0x6F, 0xB8, 0xB1), 400))
-	, HillMid(Rounded(Rgb(0x7A, 0xCB, 0x6A), 400))
-	, HillNear(Rounded(Rgb(0x55, 0xA8, 0x48), 400))
+	, HillFar(Rgb(0x6F, 0xB8, 0xB1), S(400), Rgb(0x1A, 0x1A, 0x1A), S(2.5f))
+	, HillMid(Rgb(0x7A, 0xCB, 0x6A), S(400), Rgb(0x1A, 0x1A, 0x1A), S(2.5f))
+	, HillNear(Rgb(0x55, 0xA8, 0x48), S(400), Rgb(0x1A, 0x1A, 0x1A), S(2.5f))
+	, Cloud(Rgb(255, 255, 255), S(20), Rgb(0xE3, 0xEC, 0xF7), S(3))
 	, ShopBar(Rgb(0x1F, 0x1B, 0x2E), FVector4(0, 0, S(28), S(28)))
 	, ShopChip(Rgb(0x13, 0x10, 0x1F), S(12), Rgb(0, 0, 0), S(2))
 	, ShopPill(Rgb(0x1F, 0x1B, 0x2E, 0xCC), S(20), Rgb(0, 0, 0), S(1.5f))
@@ -78,7 +79,7 @@ FStashSampleStyle::FStashSampleStyle(const UStashSampleSubsystem& Sample)
 		FName("button_green"), FName("button_yellow"), FName("button_red"), FName("modal_base"),
 		FName("gem_icon_128px"), FName("coin_icon_128px"), FName("chestRuby_icon_128px"), FName("adventure_icon_128px"),
 		FName("store_icon_128px"), FName("armor_icon_128px"), FName("settings_icon_128px"), FName("tickV1_icon_128px"),
-		FName("close_icon_128px"), FName("stash_logo"), FName("sky")})
+		FName("close_icon_128px"), FName("stash_logo"), FName("stash_wordmark"), FName("sky")})
 	{
 		FSlateBrush Brush;
 		if (UTexture2D* Texture = Sample.Texture(Name))

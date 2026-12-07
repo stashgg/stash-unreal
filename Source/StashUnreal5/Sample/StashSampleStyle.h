@@ -69,6 +69,7 @@ struct FStashSampleStyle
 	FSlateRoundedBoxBrush HillFar;
 	FSlateRoundedBoxBrush HillMid;
 	FSlateRoundedBoxBrush HillNear;
+	FSlateRoundedBoxBrush Cloud;
 	FSlateRoundedBoxBrush ShopBar;
 	FSlateRoundedBoxBrush ShopChip;
 	FSlateRoundedBoxBrush ShopPill;

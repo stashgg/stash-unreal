@@ -33,7 +33,7 @@ namespace
 		TEXT("icons/gem_icon_128px"), TEXT("icons/coin_icon_128px"), TEXT("icons/chestRuby_icon_128px"),
 		TEXT("icons/adventure_icon_128px"), TEXT("icons/store_icon_128px"), TEXT("icons/armor_icon_128px"),
 		TEXT("icons/settings_icon_128px"), TEXT("icons/tickV1_icon_128px"), TEXT("icons/close_icon_128px"),
-		TEXT("brand/stash_logo")};
+		TEXT("brand/stash_logo"), TEXT("brand/stash_wordmark")};
 }
 
 // ============================================================================
