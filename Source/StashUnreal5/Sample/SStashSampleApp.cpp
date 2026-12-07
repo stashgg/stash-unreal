@@ -19,6 +19,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
+#include "StashSampleSafeArea.h"
 #include "StashSampleStyle.h"
 
 #define LOCTEXT_NAMESPACE "StashSample"
@@ -195,29 +196,53 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 		]
 		+ SOverlay::Slot()
 		[
-			SNew(SSafeZone)
-			[
+			SafeArea(
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
 				+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
-				+ SVerticalBox::Slot().AutoHeight()[TabBar()]
-			]
+				+ SVerticalBox::Slot().AutoHeight()[TabBar()])
 		]
 		// Callback chips, over everything; centered half width as in the Unity sample's landscape layout.
 		+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
 		[
-			SNew(SSafeZone)
-			[
+			SafeArea(
 				SNew(SBox).WidthOverride(St::S(440))
 				[
 					SAssignNew(ChipBox, SVerticalBox)
-				]
-			]
+				], true, false)
 		]
 	];
 }
 
 SStashSampleApp::~SStashSampleApp() = default;
+
+void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, const float DeltaTime)
+{
+	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
+	LayoutScale = FMath::Max(Geometry.Scale, 0.01f);
+	// The insets settle after the window appears and after rotations; re-read them now and then.
+	if (StashSampleSafeArea::IsNative() && CurrentTime >= NextSafeAreaRefresh)
+	{
+		StashSampleSafeArea::Refresh();
+		NextSafeAreaRefresh = CurrentTime + 2.0;
+	}
+}
+
+FMargin SStashSampleApp::SafePadding(bool bTop, bool bBottom) const
+{
+	const FMargin Pixels = StashSampleSafeArea::PixelInsets();
+	return FMargin(Pixels.Left / LayoutScale, bTop ? Pixels.Top / LayoutScale : 0.f,
+		Pixels.Right / LayoutScale, bBottom ? Pixels.Bottom / LayoutScale : 0.f);
+}
+
+TSharedRef<SWidget> SStashSampleApp::SafeArea(TSharedRef<SWidget> Content, bool bTop, bool bBottom) const
+{
+	if (StashSampleSafeArea::IsNative())
+	{
+		return SNew(SBox).Padding_Lambda([this, bTop, bBottom] { return SafePadding(bTop, bBottom); })[Content];
+	}
+	return SNew(SSafeZone).PadTop(bTop).PadBottom(bBottom)[Content];
+}
 
 // ============================================================================
 // Chrome: toolbar, tab bar, chips

@@ -33,6 +33,7 @@ public:
 	void ShowPurchaseResult(bool bSuccess, const FStashShopProduct* Product, const TArray<FStashShopGrant>& Granted, const FString& Message);
 
 	virtual bool SupportsKeyboardFocus() const override { return true; }
+	virtual void Tick(const FGeometry& Geometry, const double CurrentTime, const float DeltaTime) override;
 	virtual FReply OnKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent) override;
 
 private:
@@ -86,6 +87,9 @@ private:
 	TSharedRef<SWidget> ModalFrame(const FText& Title, TSharedRef<SWidget> Content, float Width, float Height) const;
 
 	void RefreshInstances();
+	/** Safe area padding in Slate units (iOS: from UIKit; elsewhere SSafeZone does it). */
+	FMargin SafePadding(bool bTop, bool bBottom) const;
+	TSharedRef<SWidget> SafeArea(TSharedRef<SWidget> Content, bool bTop = true, bool bBottom = true) const;
 	void RefreshChips();
 
 	TWeakObjectPtr<UStashSampleSubsystem> Sample;
@@ -108,6 +112,8 @@ private:
 	};
 	TArray<FChip> Chips;
 	uint32 NextChipId = 1;
+	float LayoutScale = 1.f;
+	double NextSafeAreaRefresh = 0;
 
 	// Shop dialogs.
 	bool bShopSettings = false;
