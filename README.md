@@ -4,7 +4,7 @@
   <img src="https://github.com/stashgg/stash-native/raw/main/docs/assets/images/stash_unreal_rounded.png" width="128" height="128" alt="Stash for Unreal Engine"/>
 </p>
 
-Unreal Engine plugin for the [Stash Native SDK](https://stashgg.github.io/stash-native/) 3.0.0: Stash Pay checkout, pre-authenticated webshops and QR code account linking inside your Unreal game on Android and iOS, from Blueprint or C++.
+Unreal Engine plugin for the [Stash Native SDK](https://stashgg.github.io/stash-native/) 3.1.0: Stash Pay checkout, pre-authenticated webshops and QR code account linking inside your Unreal game on Android and iOS, from Blueprint or C++.
 
 This README covers what is specific to Unreal: installing the plugins, the Blueprint and C++ API, packaging, and the editor preview. How the card, browser, scanner and callbacks behave is documented once, for every platform, in the native docs:
 
@@ -111,6 +111,8 @@ if (UStashBlueprint::IsScannerAvailable())
 }
 ```
 
+**On Qr Code Scanned** receives the linking code from the webshop's QR code, read from the shop's linking page URL or from your game's deep link; use it to complete [account linking](https://docs.stash.gg/guides/stash-webshop/player-authentication/account-linking#integrate-account-linking). Other QR codes keep the scanner open with "Not valid linking code" (**Invalid Code Text** on the scanner config) and fire no event. See [linking codes](https://stashgg.github.io/stash-native/usage/codelink.html#linking-codes).
+
 ### Good to know
 
 - **Events arrive on the game thread, in the order the SDK sent them.** They live on the Stash Subsystem (one per game instance); the Stash function library has no events.
@@ -125,7 +127,7 @@ The Blueprint and C++ API mirrors the native SDK, so the native docs describe ea
 - **Checkout card**: **Open Card**, **Open Card With Config** with **Make Stash Card Config** (Orientation Preference, Preferred Content Width and Height, Maximum Content Height, Edge Margin, Allow Dismiss, Auto Close, Android Checkout Backdrop). See [opening the card](https://stashgg.github.io/stash-native/usage/checkout-card.html#open-the-card), [configuration](https://stashgg.github.io/stash-native/usage/checkout-card.html#configuration), [portrait checkout](https://stashgg.github.io/stash-native/usage/checkout-card.html#forcing-portrait-card) and the Android [backdrop](https://stashgg.github.io/stash-native/usage/checkout-card.html#portrait-backdrop-android) (**Capture Viewport For Android Checkout Backdrop**, **Set Android Checkout Backdrop Bytes**, **Clear Android Checkout Backdrop**).
 - **In-game browser**: **Open Browser**, **Open Browser With Config** (iOS orientation), **Close Browser**, **Dismiss Browser (iOS)**, and the Android keep-alive service (**Set Android Keep Alive Enabled**, **Set Android Keep Alive Config** with **Make Stash Keep Alive Config**). See [opening the browser](https://stashgg.github.io/stash-native/usage/browser.html#open-the-browser), [handling results](https://stashgg.github.io/stash-native/usage/browser.html#handling-results) and [keep-alive](https://stashgg.github.io/stash-native/usage/browser.html#keep-alive-service-android).
 - **QR code linking**: **Open Scanner**, **Open Scanner With Config** with **Make Stash Scanner Config**, and **Is Scanner Available**. See [opening the scanner](https://stashgg.github.io/stash-native/usage/codelink.html#open-the-scanner), [configuration](https://stashgg.github.io/stash-native/usage/codelink.html#configuration) and [errors](https://stashgg.github.io/stash-native/usage/codelink.html#errors).
-- **Events** on the Stash Subsystem: On Payment Success (Order), On Payment Failure, On Card Dismissed, On Page Loaded, On Network Error, On External Payment (URL), On Browser Dismissed, On Qr Code Scanned (Content), On Scanner Dismissed, On Scanner Error (Error, Message). See [Callbacks](https://stashgg.github.io/stash-native/usage/callbacks.html#order-of-events).
+- **Events** on the Stash Subsystem: On Payment Success (Order), On Payment Failure, On Card Dismissed, On Page Loaded, On Network Error, On External Payment (URL), On Browser Dismissed, On Qr Code Scanned (Content, the linking code), On Scanner Dismissed, On Scanner Error (Error, Message). See [Callbacks](https://stashgg.github.io/stash-native/usage/callbacks.html#order-of-events).
 - **State and control**: **Is Currently Presented**, **Is Purchase Processing**, **Dismiss**, **Reset Presentation State**, **Get Stash SDK Version**, **Set Inspectable Web Views Enabled**. See [checking state](https://stashgg.github.io/stash-native/usage/checkout-card.html#checking-state) and [WebView debugging](https://stashgg.github.io/stash-native/usage/checkout-card.html#webview-debugging).
 
 Every node and member has a tooltip from the comments in those headers.
@@ -138,7 +140,7 @@ Open **Window → Stash Preview**. While it is enabled (**Project Settings → P
 
 - **Devices.** iPhone, iPad, Pixel, Galaxy and custom presets with their safe areas, cutouts, keyboard heights and a mobile user agent, so the checkout page renders its phone layout. Android presets add the back gesture and the keep-alive notification.
 - **Checkout card.** Sized from your card config, with the injected `window.stash_sdk` bridge, so the test page's buttons fire the same events as on a device. Simulate buttons cover success, failure, dismissal, locking and network errors.
-- **Scanner.** A stand-in card with a payload field instead of the camera.
+- **Scanner.** A stand-in card with a QR content field instead of the camera. **Simulate scan** reads the field as the device scanner does: a webshop linking page URL or deep link fires On Qr Code Scanned with its code, anything else shows the Invalid Code Text.
 - **Not simulated.** Real payments, Apple Pay and Google Pay sheets, and the device web engines: the preview runs Chromium, so verify WebKit-only behavior on an iPhone.
 
 ## Debugging
@@ -188,7 +190,7 @@ Blueprints saved with 2.x load with the renamed nodes and events through the Cor
 
 ## Versioning and Support
 
-The plugin version equals the Stash Native version it embeds: 3.0.0 embeds Stash Native 3.0.0 (`VersionName` in both `.uplugin` files). See the [Stash Native changelog](https://github.com/stashgg/stash-native/blob/main/CHANGELOG.md) for what each version changes.
+The plugin version equals the Stash Native version it embeds: 3.1.0 embeds Stash Native 3.1.0 (`VersionName` in both `.uplugin` files). See the [Stash Native changelog](https://github.com/stashgg/stash-native/blob/main/CHANGELOG.md) for what each version changes.
 
 - [Stash Native SDK docs](https://stashgg.github.io/stash-native/) and [Stash Documentation](https://docs.stash.gg)
 - Support: developers@stash.gg

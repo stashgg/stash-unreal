@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Blueprint Function Library (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Blueprint Function Library (Stash Native 3.1.0)
 
 #pragma once
 
@@ -65,7 +65,8 @@ public:
 		FString CalloutSubtitle,
 		FString CameraUnavailableText,
 		FString ConnectedText,
-		bool bShowCallout = true);
+		bool bShowCallout = true,
+		FString InvalidCodeText = TEXT(""));
 
 	/**
 	 * Builds a keep-alive config for Set Android Keep Alive Config (Android only).

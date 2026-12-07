@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview session and bridge implementation (Stash Native 3.1.0)
 
 #pragma once
 
@@ -27,6 +27,8 @@ struct FStashPreviewSession
 	/** Simulated scan accepted: the scanner shows its Connected text until it closes. */
 	bool bScannerConnected = false;
 	bool bScannerCameraDenied = false;
+	/** A simulated scan was not a linking code: the scanner shows its Invalid Code Text for a moment and stays open. */
+	bool bScannerInvalidCode = false;
 	double LoadStartSeconds = 0.0;
 	bool bPageLoadedFired = false;
 
@@ -145,7 +147,9 @@ private:
 	void CloseSessionState();
 	/** Clears the PIE world pinned for callbacks once the queued events have run, unless a new presentation pinned it again. */
 	void ReleaseCallbackWorldWhenIdle();
+	/** Cancels the Connected and invalid code timers. */
 	void CancelScannerTimer();
+	void CancelScannerInvalidCodeTimer();
 	FString NormalizeUrl(const FString& URL) const;
 
 	FStashPreviewSession Session;
@@ -153,6 +157,7 @@ private:
 	/** Call ids already handled in the current presentation; each page call arrives on up to three channels. */
 	TSet<FString> DispatchedCallbackIds;
 	FTSTicker::FDelegateHandle ScannerTimerHandle;
+	FTSTicker::FDelegateHandle ScannerInvalidCodeTimerHandle;
 
 	/** Mobile emulation for the CEF webview, device-scoped, read by the request-context header injector. */
 	FString PreviewUserAgent;

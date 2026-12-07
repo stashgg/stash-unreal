@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview panel: device frame, card, scanner and browser (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview panel: device frame, card, scanner and browser (Stash Native 3.1.0)
 
 #include "SStashPreviewPanel.h"
 #include "SStashPreviewCornerMask.h"
@@ -1879,8 +1879,13 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildScannerContent()
 					.Justification(ETextJustify::Center)
 					.ColorAndOpacity_Lambda([]()
 					{
-						return FSlateColor(FStashEditorPreviewService::Get()->GetSession().bScannerConnected
-							? FLinearColor(0.3f, 0.85f, 0.45f, 1.f)
+						const FStashPreviewSession& S = FStashEditorPreviewService::Get()->GetSession();
+						if (S.bScannerConnected)
+						{
+							return FSlateColor(FLinearColor(0.3f, 0.85f, 0.45f, 1.f));
+						}
+						return FSlateColor(S.bScannerInvalidCode
+							? FLinearColor(1.f, 0.45f, 0.4f, 1.f)
 							: FLinearColor(1.f, 1.f, 1.f, 0.85f));
 					})
 					.Text_Lambda([ScannerConfig]()
@@ -1889,6 +1894,10 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildScannerContent()
 						if (S.bScannerConnected)
 						{
 							return ScannerText(ScannerConfig().ConnectedText, TEXT("Connected"));
+						}
+						if (S.bScannerInvalidCode)
+						{
+							return ScannerText(ScannerConfig().InvalidCodeText, TEXT("Not valid linking code"));
 						}
 						if (S.bScannerCameraDenied)
 						{
@@ -2376,7 +2385,7 @@ TSharedRef<SWidget> SStashPreviewPanel::BuildControlsPanel()
 			[
 				SNew(SButton)
 				.Text(NSLOCTEXT("StashEditor", "SimScan", "Simulate scan"))
-				.ToolTipText(NSLOCTEXT("StashEditor", "SimScanTip", "Shows the Connected text, closes the scanner, then fires On Qr Code Scanned with the content above."))
+				.ToolTipText(NSLOCTEXT("StashEditor", "SimScanTip", "Reads the content above as a QR code. A webshop linking QR code shows the Connected text, closes the scanner, then fires On Qr Code Scanned with the linking code. Other content shows the Invalid Code Text and the scanner stays open."))
 				.OnClicked(this, &SStashPreviewPanel::OnSimulateScanClicked)
 				.IsEnabled_Lambda([]() { return !FStashEditorPreviewService::Get()->GetSession().bScannerConnected; })
 				.Visibility_Lambda(ScannerVisible)

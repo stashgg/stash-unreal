@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Sample project (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Sample project (Stash Native 3.1.0)
 
 #include "StashUnreal5.h"
 #include "Modules/ModuleManager.h"

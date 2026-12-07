@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Sample app UI (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Sample app UI (Stash Native 3.1.0)
 
 #include "SStashSampleApp.h"
 
@@ -863,7 +863,8 @@ TSharedRef<SWidget> SStashSampleApp::ScannerForm()
 	TSharedRef<SWidget> Right = Block(LOCTEXT("StatusText", "STATUS TEXT"),
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("CameraUnavailable", "Camera unavailable text"), &FStashScannerConfig::CameraUnavailableText)]
-		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Connected", "Connected text"), &FStashScannerConfig::ConnectedText)]);
+		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Connected", "Connected text"), &FStashScannerConfig::ConnectedText)]
+		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("InvalidCode", "Invalid code text"), &FStashScannerConfig::InvalidCodeText)]);
 	return Scroll(Columns(Left, Right));
 }
 

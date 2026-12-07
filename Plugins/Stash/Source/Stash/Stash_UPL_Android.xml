@@ -148,7 +148,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
       dependencies {
       // Stash Native SDK, prebuilt AAR (gradleCopies below puts it at libs/StashNative.aar).
       // A file-based AAR carries no Maven metadata, so its dependencies are listed here, matching
-      // stash-native 3.0.0 Android/stashnative/build.gradle.
+      // stash-native 3.1.0 Android/stashnative/build.gradle.
       implementation(name: 'StashNative', ext: 'aar')
       implementation 'androidx.core:core:1.12.0'
       implementation 'androidx.webkit:webkit:1.11.0'
@@ -232,7 +232,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
 
   <!-- Copy pre-built Stash Native AAR to gradle project libs folder -->
   <gradleCopies>
-    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNative-3.0.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNative.aar" />
+    <copyFile src="$S(PluginDir)/ThirdParty/Android/StashNative-3.1.0.aar" dst="$S(BuildDir)/gradle/app/libs/StashNative.aar" />
   </gradleCopies>
 
 

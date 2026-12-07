@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview panel: device frame, card, scanner and browser (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview panel: device frame, card, scanner and browser (Stash Native 3.1.0)
 
 #pragma once
 
@@ -178,7 +178,8 @@ private:
 
 	/** Simulate controls input. */
 	FString SimulatedOrder;
-	FString SimulatedQrPayload = TEXT("stash-link-preview");
+	/** A webshop linking page URL, as the shop's QR code holds it; Simulate scan delivers its code, stash-link-preview. */
+	FString SimulatedQrPayload = TEXT("https://hub.example.com/verify-custom-login?redirect=game%3A%2F%2Flogin%3Fcode%3Dstash-link-preview");
 
 	TSharedPtr<FSlateBrush> BackdropBrush;
 	TSharedPtr<FSlateRoundedBoxBrush> BottomSheetBrush;

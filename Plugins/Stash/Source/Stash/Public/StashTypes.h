@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Types, configs and callback signatures (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Types, configs and callback signatures (Stash Native 3.1.0)
 
 #pragma once
 
@@ -123,6 +123,10 @@ struct STASH_API FStashScannerConfig
 	/** Default: "Connected". */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
 	FString ConnectedText;
+
+	/** Shown while a scanned QR code is not a webshop linking code. Default: "Not valid linking code". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")
+	FString InvalidCodeText;
 
 	/** False removes the info callout and gives its space to the scan frame. Default true. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stash")

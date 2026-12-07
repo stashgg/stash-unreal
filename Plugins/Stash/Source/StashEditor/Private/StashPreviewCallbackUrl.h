@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview callback URLs from CEF, host-as-path and path forms (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview callback URLs from CEF, host-as-path and path forms (Stash Native 3.1.0)
 
 #pragma once
 

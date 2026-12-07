@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor module build rules (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor module build rules (Stash Native 3.1.0)
 // Editor-only module: the Stash Preview tab. Keeps UnrealEd and WebBrowser out of the runtime Stash module.
 
 using System.IO;

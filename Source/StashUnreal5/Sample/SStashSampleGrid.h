@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Sample app layout helper (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Sample app layout helper (Stash Native 3.1.0)
 
 #pragma once
 

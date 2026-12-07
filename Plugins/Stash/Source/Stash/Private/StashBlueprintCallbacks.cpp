@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Native to game callback path (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Native to game callback path (Stash Native 3.1.0)
 //
 // The platform bridges (StashHelper.java through JNI, StashIOSBridge.mm) call the Handle* functions
 // below on the platform UI thread. Each event is copied, queued for the game thread, and broadcast on

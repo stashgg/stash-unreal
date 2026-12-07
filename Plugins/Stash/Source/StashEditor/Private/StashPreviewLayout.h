@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor preview card geometry (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor preview card geometry (Stash Native 3.1.0)
 
 #pragma once
 
@@ -31,7 +31,7 @@ struct FStashPreviewCardGeometry
 };
 
 /**
- * Resolves the card frame the way Stash Native 3.0.0 does (StashResolveGeometry on iOS,
+ * Resolves the card frame the way Stash Native 3.1.0 does (StashResolveGeometry on iOS,
  * StashCheckoutSizing on Android): windows narrower than 600 get a full-width card attached to the
  * bottom edge, windows shorter than 600 (landscape phones) a bottom card at the preferred width, and
  * larger windows a centered card. Content height is the preferred height, limited by

@@ -1,5 +1,5 @@
 // Copyright Stash. All Rights Reserved.
-// Stash Unreal Engine SDK - Editor module: preview bridge, tab and PIE hooks (Stash Native 3.0.0)
+// Stash Unreal Engine SDK - Editor module: preview bridge, tab and PIE hooks (Stash Native 3.1.0)
 
 #include "Modules/ModuleManager.h"
 #include "Editor.h"
