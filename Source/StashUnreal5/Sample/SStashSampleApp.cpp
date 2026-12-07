@@ -30,6 +30,8 @@ namespace
 	const TCHAR* DefaultUrl = TEXT("https://test.stashpreview.com/");
 	constexpr int32 MaxChips = 5;
 	constexpr float ChipSeconds = 6.f;
+	// Shop cards: room for a two-line description ("10,000 gems + legendary set").
+	constexpr float CardHeight = 224.f;
 
 	TSharedRef<STextBlock> Label(const FText& Text, float Px, const FLinearColor& Color, bool bBold = false)
 	{
@@ -880,7 +882,7 @@ TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
 {
 	const FStashShopProduct& Product = UStashSampleSubsystem::Products()[Index];
 	const FText Price = FText::FromString(TEXT("$") + Product.Price);
-	return SNew(SBox).WidthOverride(St::S(168)).HeightOverride(St::S(206))
+	return SNew(SBox).WidthOverride(St::S(168)).HeightOverride(St::S(CardHeight))
 		[
 			SNew(SOverlay)
 			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image(Product.Card))]
@@ -890,7 +892,7 @@ TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
 				// Title in the card's colored band (the top 22% of the art).
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBox).HeightOverride(St::S(206) * 0.215f).VAlign(VAlign_Center).HAlign(HAlign_Center)
+					SNew(SBox).HeightOverride(St::S(CardHeight) * 0.215f).VAlign(VAlign_Center).HAlign(HAlign_Center)
 					[
 						GameLabel(FText::FromString(Product.Name), 15)
 					]
