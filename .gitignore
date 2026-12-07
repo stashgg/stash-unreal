@@ -1,6 +1,10 @@
 # Unreal Engine Build Artifacts
 Binaries/
 Build/
+# except the project's version script (sets the iOS build version to the plugin version)
+!/Build/
+/Build/*
+!/Build/BatchFiles/
 Intermediate/
 
 DerivedDataCache/
