@@ -16,6 +16,7 @@ struct FStashSampleStyle;
  * The sample's screens, laid out like the stash-unity test app and the native sample apps: a toolbar, the
  * Test, Settings, Sample Shop and Instances tabs, option sub-screens, and callback chips over everything.
  * The layout follows the screen: it rotates, and one scale factor sizes everything for phones and tablets.
+ * iPhones with a squarer screen (the iPhone Duo) show it in a regular iPhone's shape with black around it.
  */
 class SStashSampleApp : public SCompoundWidget
 {
@@ -86,7 +87,9 @@ private:
 	TSharedRef<SWidget> ShopBackground();
 
 	void RefreshInstances();
-	/** Reads the screen size and picks the scale and layout for it (see the .cpp). */
+	/** Picks the sample's area on the screen: all of it, or a phone shape on square iPhones (see the .cpp). */
+	void UpdateFrame(const FVector2D& Size);
+	/** Reads the area's size and picks the scale and layout for it (see the .cpp). */
 	void UpdateLayout(const FVector2D& Size);
 	/** Content width in units, inside the gutters. */
 	float ContentWidth() const;
@@ -119,7 +122,12 @@ private:
 	float LayoutScale = 1.f;
 	double NextSafeAreaRefresh = 0;
 
-	// Layout, refreshed every frame from the screen size.
+	// The sample's area in Slate units and the black margins around it, refreshed every frame from the screen size.
+	bool bFramed = false;
+	FVector2D AreaSize = FVector2D::ZeroVector;
+	FMargin FrameMargin;
+
+	// Layout, refreshed every frame from the area size.
 	float Scale = 1.f;              // sample units per Slate unit, relative to a landscape phone
 	FVector2D ScreenUnits = FVector2D(1040, 470);
 	bool bLandscape = true;

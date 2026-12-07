@@ -7,4 +7,5 @@
 void StashSampleSafeArea::Refresh() {}
 FMargin StashSampleSafeArea::PixelInsets() { return FMargin(0); }
 bool StashSampleSafeArea::IsNative() { return false; }
+bool StashSampleSafeArea::IsPhone() { return false; }
 #endif

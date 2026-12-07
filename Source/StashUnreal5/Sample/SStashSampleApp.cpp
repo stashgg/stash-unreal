@@ -4,6 +4,7 @@
 #include "SStashSampleApp.h"
 
 #include "HAL/PlatformApplicationMisc.h"
+#include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -36,9 +37,14 @@ namespace
 	// Screen gutter (scroll padding plus column padding) and the content width from which screens use two
 	// columns: landscape phones and tablets; portrait tablets stack them like phones.
 	constexpr float Gutter = 20.f;
-	// Content width in units from which blocks flow into two columns, as in the Unity sample: portrait tablets and
-	// the iPhone Duo (600 units wide minus the gutters) get two columns instead of one stretched across the screen.
-	constexpr float TwoColumnMinWidth = 560.f;
+	// Content width in units from which blocks flow into two columns, as in the Unity sample: above every portrait
+	// width (a portrait tablet is 600 units wide), so only landscape screens get columns.
+	constexpr float TwoColumnMinWidth = 640.f;
+	// iPhones squarer than this (the iPhone Duo, folded and unfolded) show the sample in a regular iPhone's shape,
+	// 390 x 844 points, centered with black around it. The sample is laid out for phones and tablets only.
+	constexpr float SquareAspect = 1.6f;
+	constexpr float PhoneShort = 390.f;
+	constexpr float PhoneLong = 844.f;
 	// Shop cards at the landscape phone size, in the demo store's 0.72 aspect; the shop scale sizes them per screen.
 	constexpr float CardHeight = 224.f;
 	constexpr float CardWidth = 161.f;
@@ -183,58 +189,73 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 
 	ChildSlot
 	[
-		// One scale for the whole sample, from the screen size (UpdateLayout).
-		SNew(SDPIScaler).DPIScale_Lambda([this] { return Scale; })
+		SNew(SOverlay)
+		// Black around the phone-shaped area on square iPhones (UpdateFrame).
+		+ SOverlay::Slot()
 		[
-			SNew(SOverlay)
-			+ SOverlay::Slot()
+			SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush")).ColorAndOpacity(FLinearColor::Black)
+			.Visibility_Lambda([this] { return bFramed ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+		]
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+		[
+			SNew(SBox).Clipping(EWidgetClipping::ClipToBounds)
+			.WidthOverride_Lambda([this] { return AreaSize.X > 0 ? FOptionalSize(float(AreaSize.X)) : FOptionalSize(); })
+			.HeightOverride_Lambda([this] { return AreaSize.Y > 0 ? FOptionalSize(float(AreaSize.Y)) : FOptionalSize(); })
 			[
-				SNew(SImage).Image(&Style->BackgroundBrush)
-			]
-			// The shop's sky and hills reach the screen edges, under the safe area.
-			+ SOverlay::Slot()
-			[
-				ShopBackground()
-			]
-			// Bar backgrounds reach the screen edges; the bars' content stays inside the safe area.
-			+ SOverlay::Slot()
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
+				// One scale for the whole sample, from the size of its area (UpdateLayout).
+				SNew(SDPIScaler).DPIScale_Lambda([this] { return Scale; })
 				[
-					SNew(SBox).HeightOverride_Lambda([this] { return Current == EScreen::Shop ? SafePadding(true, true).Top : St::S(48) + SafePadding(true, true).Top; })
-					.Visibility(EVisibility::HitTestInvisible)
+					SNew(SOverlay)
+					+ SOverlay::Slot()
 					[
-						// The shop's top bar continues up under the status bar in its own colour.
-						SNew(SImage).Image_Lambda([this] { return Current == EScreen::Shop ? &Style->ShopBarFill : &Style->BarBrush; })
+						SNew(SImage).Image(&Style->BackgroundBrush)
+					]
+					// The shop's sky and hills reach the screen edges, under the safe area.
+					+ SOverlay::Slot()
+					[
+						ShopBackground()
+					]
+					// Bar backgrounds reach the screen edges; the bars' content stays inside the safe area.
+					+ SOverlay::Slot()
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(SBox).HeightOverride_Lambda([this] { return Current == EScreen::Shop ? SafePadding(true, true).Top : St::S(48) + SafePadding(true, true).Top; })
+							.Visibility(EVisibility::HitTestInvisible)
+							[
+								// The shop's top bar continues up under the status bar in its own colour.
+								SNew(SImage).Image_Lambda([this] { return Current == EScreen::Shop ? &Style->ShopBarFill : &Style->BarBrush; })
+							]
+						]
+						+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(SBox).Visibility(EVisibility::HitTestInvisible)
+							.HeightOverride_Lambda([this] { return St::S(TabBarHeight) + SafePadding(true, true).Bottom; })
+							[
+								SNew(SImage).Image(&Style->BarBrush)
+							]
+						]
+					]
+					+ SOverlay::Slot()
+					[
+						SafeArea(
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
+							+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
+							+ SVerticalBox::Slot().AutoHeight()[TabBar()])
+					]
+					// Callback chips, over everything: full content width on narrow screens, centered half width on wide ones.
+					+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
+					[
+						SafeArea(
+							SNew(SBox).WidthOverride_Lambda([this] { return St::S(bWide ? ContentWidth() / 2.f : ContentWidth()); })
+							[
+								SAssignNew(ChipBox, SVerticalBox)
+							], true, false)
 					]
 				]
-				+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SBox).Visibility(EVisibility::HitTestInvisible)
-					.HeightOverride_Lambda([this] { return St::S(TabBarHeight) + SafePadding(true, true).Bottom; })
-					[
-						SNew(SImage).Image(&Style->BarBrush)
-					]
-				]
-			]
-			+ SOverlay::Slot()
-			[
-				SafeArea(
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
-					+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
-					+ SVerticalBox::Slot().AutoHeight()[TabBar()])
-			]
-			// Callback chips, over everything: full content width on narrow screens, centered half width on wide ones.
-			+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
-			[
-				SafeArea(
-					SNew(SBox).WidthOverride_Lambda([this] { return St::S(bWide ? ContentWidth() / 2.f : ContentWidth()); })
-					[
-						SAssignNew(ChipBox, SVerticalBox)
-					], true, false)
 			]
 		]
 	];
@@ -246,7 +267,8 @@ void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, 
 {
 	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
 	LayoutScale = FMath::Max(Geometry.Scale, 0.01f);
-	UpdateLayout(FVector2D(Geometry.GetLocalSize()));
+	UpdateFrame(FVector2D(Geometry.GetLocalSize()));
+	UpdateLayout(AreaSize);
 	// Chips count down only while the game shows: on Android the game pauses behind the checkout, and the
 	// first frame after it would otherwise expire every chip that arrived meanwhile.
 	const float Step = FMath::Min(DeltaTime, 0.1f);
@@ -264,6 +286,22 @@ void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, 
 		StashSampleSafeArea::Refresh();
 		NextSafeAreaRefresh = CurrentTime + 0.25;
 	}
+}
+
+void SStashSampleApp::UpdateFrame(const FVector2D& Size)
+{
+	const double Short = FMath::Min(Size.X, Size.Y);
+	bFramed = StashSampleSafeArea::IsPhone() && Short > 1.0 && FMath::Max(Size.X, Size.Y) / Short < SquareAspect;
+	AreaSize = Size;
+	if (bFramed)
+	{
+		// The largest regular-iPhone shape that fits, turned with the screen.
+		const double Aspect = Size.X > Size.Y ? PhoneLong / PhoneShort : PhoneShort / PhoneLong;
+		AreaSize.X = FMath::Min(Size.X, Size.Y * Aspect);
+		AreaSize.Y = AreaSize.X / Aspect;
+	}
+	const FVector2D Side = (Size - AreaSize) * 0.5;
+	FrameMargin = FMargin(float(Side.X), float(Side.Y));
 }
 
 void SStashSampleApp::UpdateLayout(const FVector2D& Size)
@@ -303,8 +341,12 @@ float SStashSampleApp::ContentWidth() const
 
 FMargin SStashSampleApp::SafePadding(bool bTop, bool bBottom) const
 {
-	// Pixels to the scaled Slate units the screens are laid out in.
-	const FMargin Pixels = StashSampleSafeArea::PixelInsets();
+	// Pixels to the scaled Slate units the screens are laid out in. Around a phone-shaped area, an inset counts
+	// only where it reaches into the area.
+	const FMargin Screen = StashSampleSafeArea::PixelInsets();
+	const FMargin Frame = FrameMargin * LayoutScale;
+	const FMargin Pixels(FMath::Max(0.f, Screen.Left - Frame.Left), FMath::Max(0.f, Screen.Top - Frame.Top),
+		FMath::Max(0.f, Screen.Right - Frame.Right), FMath::Max(0.f, Screen.Bottom - Frame.Bottom));
 	const float PerUnit = LayoutScale * Scale;
 	return FMargin(Pixels.Left / PerUnit, bTop ? Pixels.Top / PerUnit : 0.f,
 		Pixels.Right / PerUnit, bBottom ? Pixels.Bottom / PerUnit : 0.f);
