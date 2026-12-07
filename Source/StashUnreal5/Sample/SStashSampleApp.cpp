@@ -194,6 +194,28 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillNear)]
 			]
 		]
+		// Bar backgrounds reach the screen edges; the bars' content stays inside the safe area.
+		+ SOverlay::Slot()
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox).HeightOverride_Lambda([this] { return St::S(48) + SafePadding(true, true).Top; })
+				.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+				[
+					SNew(SImage).Image(&Style->BarBrush)
+				]
+			]
+			+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox).Visibility(EVisibility::HitTestInvisible)
+				.HeightOverride_Lambda([this] { return St::S(46) + 1 + SafePadding(true, true).Bottom; })
+				[
+					SNew(SImage).Image(&Style->BarBrush)
+				]
+			]
+		]
 		+ SOverlay::Slot()
 		[
 			SafeArea(
