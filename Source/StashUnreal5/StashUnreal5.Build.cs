@@ -18,6 +18,15 @@ public class StashUnreal5 : ModuleRules
             "Stash"
         });
 
+        // The sample app's UI (Slate), link generator (HTTP, Json) and clipboard import (ApplicationCore).
+        PrivateDependencyModuleNames.AddRange(new string[] {
+            "Slate",
+            "SlateCore",
+            "HTTP",
+            "Json",
+            "ApplicationCore"
+        });
+
         // Sample-only: example keep-alive notification icons (StashUnrealSample/Android/res/drawable/)
         if (Target.Platform == UnrealTargetPlatform.Android)
         {

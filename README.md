@@ -51,7 +51,14 @@ Both plugins carry their native binaries (`ThirdParty/`), so there is nothing to
 
 ### Sample
 
-Open `StashUnreal5.uproject` in Unreal Engine 5.8, open the map `Content/StashUnrealSample/Maps/Stash_SampleScene` and press **Play**. The widget `Content/StashUnrealSample/Blueprints/WBP_StashUI` wires every Stash node and event; open it to see or copy the graph. It uses the native test page (`https://test.stashpreview.com/`), so no backend is needed.
+Open `StashUnreal5.uproject` in Unreal Engine 5.8, open the map `Content/StashUnrealSample/Maps/Stash_SampleScene` and press **Play**. The sample app has the same tabs as the native and Unity sample apps:
+
+- **Test**: opens the checkout card, the in-game browser and the QR scanner, with the native test page (`https://test.stashpreview.com/`) or a generated link. Every Stash event shows up as a callback chip.
+- **Settings**: the card, browser and scanner options.
+- **Instances**: App ID and ingress secret pairs from Stash Studio, saved on the device only. The sample signs its checkout and webshop links with the selected one. **Paste** imports instances exported from the native sample.
+- **Shop**: a mock game store that sells four bundles through a portrait checkout card or the browser, and adds the items to a saved inventory. Without an instance it opens the test page, which can report every result.
+
+The app's UI is C++ in `Source/StashUnreal5/Sample`; the Stash calls and events are in `StashSampleSubsystem.cpp`. For Blueprint, `Content/StashUnrealSample/Blueprints/WBP_StashUI` wires every Stash node and event. The app no longer shows it, but you can open it to see or copy the graph. The ingress secret belongs on your backend: the sample signs links on the device only so it can run without one.
 
 The sample is a landscape-only game, so it also shows portrait checkout. It signs iOS builds with the Stash team; set your team under **Project Settings → Platforms → iOS** before packaging for your devices. The example keep-alive notification icon (`stash_icon`) ships in `StashUnrealSample/Android/res/drawable/` and is copied by the sample's own UPL, not by the plugin.
 

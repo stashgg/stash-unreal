@@ -1,0 +1,1196 @@
+// Copyright Stash. All Rights Reserved.
+// Stash Unreal Engine SDK - Sample app UI (Stash Native 3.0.0)
+
+#include "SStashSampleApp.h"
+
+#include "Containers/Ticker.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SSlider.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSafeZone.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/Layout/SWidgetSwitcher.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+
+#include "StashSampleStyle.h"
+
+#define LOCTEXT_NAMESPACE "StashSample"
+
+using St = FStashSampleStyle;
+
+namespace
+{
+	const TCHAR* DefaultUrl = TEXT("https://test.stashpreview.com/");
+	constexpr int32 MaxChips = 5;
+	constexpr float ChipSeconds = 6.f;
+
+	TSharedRef<STextBlock> Label(const FText& Text, float Px, const FLinearColor& Color, bool bBold = false)
+	{
+		return SNew(STextBlock).Text(Text).Font(St::Font(Px, bBold)).ColorAndOpacity(Color);
+	}
+
+	/** Text with a dark drop shadow, as on the demo store's cards and dialogs. */
+	TSharedRef<STextBlock> GameLabel(const FText& Text, float Px, const FLinearColor& Color = FLinearColor::White)
+	{
+		return SNew(STextBlock).Text(Text).Font(St::Font(Px, true)).ColorAndOpacity(Color)
+			.ShadowOffset(FVector2D(0, St::S(1.5f))).ShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.55f))
+			.Justification(ETextJustify::Center);
+	}
+
+	bool IsAndroid() { return PLATFORM_ANDROID != 0; }
+	bool IsIOS() { return PLATFORM_IOS != 0; }
+	bool IsMobile() { return IsAndroid() || IsIOS(); }
+}
+
+// ============================================================================
+// Screens and navigation
+// ============================================================================
+
+const SStashSampleApp::FScreenInfo& SStashSampleApp::Info(EScreen Screen)
+{
+	static const FScreenInfo Infos[] = {
+		{LOCTEXT("Test", "Test"), EScreen::Count, FText::GetEmpty(), false},
+		{LOCTEXT("Settings", "Settings"), EScreen::Count, FText::GetEmpty(), false},
+		{LOCTEXT("Instances", "Instances"), EScreen::Count, LOCTEXT("Add", "Add"), false},
+		{LOCTEXT("Shop", "Shop"), EScreen::Count, FText::GetEmpty(), false},
+		{LOCTEXT("CardOptions", "Card options"), EScreen::Settings, LOCTEXT("Reset", "Reset"), false},
+		{LOCTEXT("BrowserOptions", "Browser options"), EScreen::Settings, FText::GetEmpty(), false},
+		{LOCTEXT("ScannerOptions", "QR Code scan options"), EScreen::Settings, LOCTEXT("Reset", "Reset"), false},
+		{LOCTEXT("EditInstance", "Edit Instance"), EScreen::Instances, LOCTEXT("Delete", "Delete"), true},
+	};
+	return Infos[int32(Screen)];
+}
+
+SStashSampleApp::EScreen SStashSampleApp::Tab() const
+{
+	const EScreen Parent = Info(Current).Parent;
+	return Parent == EScreen::Count ? Current : Parent;
+}
+
+void SStashSampleApp::Show(EScreen Screen)
+{
+	Current = Screen;
+	if (Screen == EScreen::Instances)
+	{
+		RefreshInstances();
+	}
+	if (Screen == EScreen::InstanceEdit && InstanceHost.IsValid())
+	{
+		InstanceHost->SetContent(InstanceForm());
+	}
+}
+
+void SStashSampleApp::Back()
+{
+	if (bShopResult || bShopSettings)
+	{
+		bShopResult = bShopSettings = false;
+		return;
+	}
+	const EScreen Parent = Info(Current).Parent;
+	if (Parent != EScreen::Count)
+	{
+		Show(Parent);
+	}
+}
+
+FReply SStashSampleApp::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)
+{
+	if (KeyEvent.GetKey() == EKeys::Android_Back || KeyEvent.GetKey() == EKeys::Escape)
+	{
+		Back();
+		return FReply::Handled();
+	}
+	return FReply::Unhandled();
+}
+
+void SStashSampleApp::ToolbarAction()
+{
+	UStashSampleSubsystem* S = Sample.Get();
+	if (!S)
+	{
+		return;
+	}
+	switch (Current)
+	{
+	case EScreen::Instances:
+		EditingId = S->AddInstance().Id;
+		Show(EScreen::InstanceEdit);
+		break;
+	case EScreen::CardOptions:
+		S->CardConfig = FStashCardConfig();
+		S->bCaptureBackdrop = false;
+		break;
+	case EScreen::ScannerOptions:
+		S->ScannerConfig = FStashScannerConfig();
+		if (ScannerHost.IsValid())
+		{
+			ScannerHost->SetContent(ScannerForm());
+		}
+		break;
+	case EScreen::InstanceEdit:
+		S->DeleteInstance(EditingId);
+		EditingId.Reset();
+		Show(EScreen::Instances);
+		break;
+	default:
+		break;
+	}
+}
+
+// ============================================================================
+// Construction
+// ============================================================================
+
+void SStashSampleApp::Construct(const FArguments& InArgs)
+{
+	Sample = InArgs._Sample;
+	Style = Sample->Style;
+
+	TSharedRef<SWidgetSwitcher> Screens = SNew(SWidgetSwitcher)
+		.WidgetIndex_Lambda([this] { return int32(Current); });
+	Screens->AddSlot()[TestScreen()];
+	Screens->AddSlot()[SettingsScreen()];
+	Screens->AddSlot()[InstancesScreen()];
+	Screens->AddSlot()[ShopScreen()];
+	Screens->AddSlot()[CardOptionsScreen()];
+	Screens->AddSlot()[BrowserOptionsScreen()];
+	Screens->AddSlot()[ScannerOptionsScreen()];
+	Screens->AddSlot()[InstanceEditScreen()];
+
+	ChildSlot
+	[
+		SNew(SOverlay)
+		+ SOverlay::Slot()
+		[
+			SNew(SImage).Image(&Style->BackgroundBrush)
+		]
+		// The shop's sky and hills reach the screen edges, under the safe area.
+		+ SOverlay::Slot()
+		[
+			SNew(SOverlay)
+			.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+			+ SOverlay::Slot()[SNew(SImage).Image(&Style->SkyBrush)]
+			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(-St::S(160), 0, St::S(260), -St::S(330)))
+			[
+				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillFar)]
+			]
+			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(St::S(300), 0, -St::S(220), -St::S(350)))
+			[
+				SNew(SBox).HeightOverride(St::S(480))[SNew(SImage).Image(&Style->HillMid)]
+			]
+			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(-St::S(120), 0, -St::S(120), -St::S(400)))
+			[
+				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillNear)]
+			]
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SSafeZone)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
+				+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
+				+ SVerticalBox::Slot().AutoHeight()[TabBar()]
+			]
+		]
+		// Callback chips, over everything; centered half width as in the Unity sample's landscape layout.
+		+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
+		[
+			SNew(SSafeZone)
+			[
+				SNew(SBox).WidthOverride(St::S(440))
+				[
+					SAssignNew(ChipBox, SVerticalBox)
+				]
+			]
+		]
+	];
+}
+
+SStashSampleApp::~SStashSampleApp() = default;
+
+// ============================================================================
+// Chrome: toolbar, tab bar, chips
+// ============================================================================
+
+TSharedRef<SWidget> SStashSampleApp::Toolbar()
+{
+	const FLinearColor Accent = St::Accent();
+	return SNew(SBorder)
+		.BorderImage(&Style->BarBrush)
+		.Padding(FMargin(St::S(12), 0))
+		.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::Collapsed : EVisibility::Visible; })
+		[
+			SNew(SBox).HeightOverride(St::S(48))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(St::S(40)).HeightOverride(St::S(40))
+					.Visibility_Lambda([this] { return Info(Current).Parent != EScreen::Count ? EVisibility::Visible : EVisibility::Collapsed; })
+					[
+						SNew(SButton).ButtonStyle(&Style->Toolbar).HAlign(HAlign_Center).VAlign(VAlign_Center)
+						.OnClicked_Lambda([this] { Back(); return FReply::Handled(); })
+						[
+							Label(FText::FromString(TEXT("<")), 22, Accent, true)
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, St::S(10), 0))
+				[
+					SNew(SBox).WidthOverride(St::S(24)).HeightOverride(St::S(24))
+					.Visibility_Lambda([this] { return Info(Current).Parent == EScreen::Count ? EVisibility::Visible : EVisibility::Collapsed; })
+					[
+						SNew(SImage).Image(Style->Image("stash_logo"))
+					]
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock).Font(St::Font(16, true)).ColorAndOpacity(St::Text())
+					.Text_Lambda([this] { return Info(Current).Title; })
+				]
+				// Instances: paste instances exported from the native sample (its transfer JSON).
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(12), 0, 0, 0))
+				[
+					SNew(SBox).HeightOverride(St::S(36))
+					.Visibility_Lambda([this] { return Current == EScreen::Instances ? EVisibility::Visible : EVisibility::Collapsed; })
+					[
+						SNew(SButton).ButtonStyle(&Style->Action).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(16), 0))
+						.OnClicked_Lambda([this]
+						{
+							FString Clipboard, Error;
+							FPlatformApplicationMisc::ClipboardPaste(Clipboard);
+							const int32 Added = Sample.IsValid() ? Sample->ImportInstances(Clipboard, Error) : 0;
+							AddChip(Added > 0 ? FString::Printf(TEXT("Imported %d instance(s)"), Added) : Error);
+							RefreshInstances();
+							return FReply::Handled();
+						})
+						[
+							Label(LOCTEXT("Paste", "Paste"), 15, Accent, true)
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(12), 0, 0, 0))
+				[
+					SNew(SBox).HeightOverride(St::S(36))
+					.Visibility_Lambda([this] { return Info(Current).Action.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+					[
+						// Two buttons because a Slate button's style is not an attribute: Add / Reset, and the red Delete.
+						SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SNew(SButton).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(16), 0)).ButtonStyle(&Style->Action)
+							.Visibility_Lambda([this] { return Info(Current).bDestructive ? EVisibility::Collapsed : EVisibility::Visible; })
+							.OnClicked_Lambda([this] { ToolbarAction(); return FReply::Handled(); })
+							[
+								SNew(STextBlock).Font(St::Font(15, true)).ColorAndOpacity(St::Accent())
+								.Text_Lambda([this] { return Info(Current).Action; })
+							]
+						]
+						+ SOverlay::Slot()
+						[
+							SNew(SButton).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(16), 0)).ButtonStyle(&Style->Destructive)
+							.Visibility_Lambda([this] { return Info(Current).bDestructive ? EVisibility::Visible : EVisibility::Collapsed; })
+							.OnClicked_Lambda([this] { ToolbarAction(); return FReply::Handled(); })
+							[
+								SNew(STextBlock).Font(St::Font(15, true)).ColorAndOpacity(St::Danger())
+								.Text_Lambda([this] { return Info(Current).Action; })
+							]
+						]
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::TabBar()
+{
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+	for (const EScreen Screen : {EScreen::Test, EScreen::Settings, EScreen::Instances, EScreen::Shop})
+	{
+		Row->AddSlot().FillWidth(1.f)
+		[
+			SNew(SButton).ButtonStyle(&Style->Nav).HAlign(HAlign_Center).VAlign(VAlign_Center)
+			.OnClicked_Lambda([this, Screen] { bShopSettings = bShopResult = false; Show(Screen); return FReply::Handled(); })
+			[
+				SNew(STextBlock).Text(Info(Screen).Title).Font(St::Font(15, true))
+				.ColorAndOpacity_Lambda([this, Screen] { return FSlateColor(Tab() == Screen ? St::Accent() : St::Muted()); })
+			]
+		];
+	}
+	return SNew(SBorder).BorderImage(&Style->BarBrush).Padding(0)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(1)[SNew(SImage).Image(&Style->DividerBrush)]]
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(St::S(46))[Row]]
+		];
+}
+
+void SStashSampleApp::AddChip(const FString& Text)
+{
+	// The shop has its own dialogs; keep its screen calm.
+	if (Current == EScreen::Shop)
+	{
+		return;
+	}
+	const uint32 Id = NextChipId++;
+	Chips.Insert({Text, FDateTime::Now().ToString(TEXT("%H:%M:%S")), Id}, 0);
+	if (Chips.Num() > MaxChips)
+	{
+		Chips.SetNum(MaxChips);
+	}
+	TWeakPtr<SStashSampleApp> Weak = SharedThis(this);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Id](float)
+	{
+		if (TSharedPtr<SStashSampleApp> Self = Weak.Pin())
+		{
+			Self->Chips.RemoveAll([Id](const FChip& C) { return C.Id == Id; });
+			Self->RefreshChips();
+		}
+		return false;
+	}), ChipSeconds);
+	RefreshChips();
+}
+
+void SStashSampleApp::RefreshChips()
+{
+	if (!ChipBox.IsValid())
+	{
+		return;
+	}
+	ChipBox->ClearChildren();
+	for (const FChip& Chip : Chips)
+	{
+		const uint32 Id = Chip.Id;
+		ChipBox->AddSlot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(6)))
+		[
+			SNew(SButton).ButtonStyle(&Style->Plain).ContentPadding(0)
+			.OnClicked_Lambda([this, Id] { Chips.RemoveAll([Id](const FChip& C) { return C.Id == Id; }); RefreshChips(); return FReply::Handled(); })
+			[
+				SNew(SBorder).BorderImage(&Style->ChipBrush).Padding(FMargin(St::S(14), St::S(10)))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Text(FText::FromString(Chip.Text)).Font(St::Font(14)).ColorAndOpacity(FLinearColor::White)
+						.AutoWrapText(true)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(10), 0, 0, 0))
+					[
+						Label(FText::FromString(Chip.Time), 12, FLinearColor(1, 1, 1, 0.8f))
+					]
+				]
+			]
+		];
+	}
+}
+
+// ============================================================================
+// Building blocks
+// ============================================================================
+
+TSharedRef<SWidget> SStashSampleApp::Block(const FText& Title, TSharedRef<SWidget> Content) const
+{
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(St::S(6), St::S(10), St::S(6), St::S(4)))
+		[
+			Label(Title, 12, St::Muted(), true)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBorder).BorderImage(&Style->SectionBrush).Padding(FMargin(St::S(14), St::S(4)))
+			[
+				Content
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::Columns(TSharedRef<SWidget> Left, TSharedRef<SWidget> Right) const
+{
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(St::S(8), 0))[Left]
+		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(St::S(8), 0))[Right];
+}
+
+TSharedRef<SWidget> SStashSampleApp::Scroll(TSharedRef<SWidget> Content) const
+{
+	return SNew(SScrollBox)
+		.ScrollBarVisibility(EVisibility::Collapsed)
+		+ SScrollBox::Slot().Padding(FMargin(St::S(12), St::S(4), St::S(12), St::S(24)))
+		[
+			Content
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::MakeButton(const FText& Text, TFunction<void()> OnClick, const FButtonStyle* ButtonStyle, const FLinearColor* TextColor) const
+{
+	return SNew(SBox).HeightOverride(St::S(42)).Padding(FMargin(0, St::S(5)))
+		[
+			SNew(SButton).ButtonStyle(ButtonStyle ? ButtonStyle : &Style->Button).HAlign(HAlign_Center).VAlign(VAlign_Center)
+			.OnClicked_Lambda([OnClick] { OnClick(); return FReply::Handled(); })
+			[
+				Label(Text, 15, TextColor ? *TextColor : St::Text(), true)
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::Divider() const
+{
+	return SNew(SBox).HeightOverride(1)[SNew(SImage).Image(&Style->DividerBrush)];
+}
+
+TSharedRef<SWidget> SStashSampleApp::NavRow(const FText& Text, EScreen Target)
+{
+	return SNew(SBox).HeightOverride(St::S(48))
+		[
+			SNew(SButton).ButtonStyle(&Style->Nav).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(4), 0))
+			.OnClicked_Lambda([this, Target] { Show(Target); return FReply::Handled(); })
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f)[Label(Text, 15, St::Text())]
+				+ SHorizontalBox::Slot().AutoWidth()[Label(FText::FromString(TEXT(">")), 15, St::Muted(), true)]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ToggleRow(const FText& Text, TFunction<bool()> Get, TFunction<void(bool)> Set) const
+{
+	return SNew(SBox).MinDesiredHeight(St::S(46))
+		[
+			SNew(SButton).ButtonStyle(&Style->Plain).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(2), St::S(6)))
+			.OnClicked_Lambda([Get, Set] { Set(!Get()); return FReply::Handled(); })
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock).Text(Text).Font(St::Font(15)).ColorAndOpacity(St::Text()).AutoWrapText(true)
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(10), 0, 0, 0))
+				[
+					SNew(SBox).WidthOverride(St::S(48)).HeightOverride(St::S(28))
+					[
+						SNew(SBorder).Padding(St::S(3))
+						.BorderImage_Lambda([this, Get] { return Get() ? &Style->SwitchOnBrush : &Style->SwitchOffBrush; })
+						[
+							// The knob sits right when on: the collapsed spacer takes no room.
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.f)
+							[
+								SNew(SSpacer).Visibility_Lambda([Get] { return Get() ? EVisibility::Visible : EVisibility::Collapsed; })
+							]
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SNew(SBox).WidthOverride(St::S(22)).HeightOverride(St::S(22))[SNew(SImage).Image(&Style->KnobBrush)]
+							]
+							+ SHorizontalBox::Slot().FillWidth(1.f)
+							[
+								SNew(SSpacer).Visibility_Lambda([Get] { return Get() ? EVisibility::Collapsed : EVisibility::Visible; })
+							]
+						]
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::SliderRow(const FText& Text, float Min, float Max, TFunction<float()> Get, TFunction<void(float)> Set) const
+{
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, St::S(8), 0, 0))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f)[Label(Text, 15, St::Text())]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(STextBlock).Font(St::Font(15, true)).ColorAndOpacity(St::Accent())
+				.Text_Lambda([Get] { return FText::AsNumber(FMath::RoundToInt(Get())); })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, St::S(2), 0, St::S(8)))
+		[
+			SNew(SBox).HeightOverride(St::S(32))
+			[
+				SNew(SSlider).Style(&Style->Slider).MinValue(Min).MaxValue(Max).StepSize(1.f)
+				.Value_Lambda([Get] { return Get(); })
+				.OnValueChanged_Lambda([Set](float V) { Set(FMath::RoundToFloat(V)); })
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::FieldRow(const FText& Text, TFunction<FString()> Get, TFunction<void(const FString&)> Set, bool bPassword) const
+{
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, St::S(8), 0, St::S(4)))
+		[
+			Label(Text, 13, St::Muted(), true)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(8)))
+		[
+			SNew(SEditableTextBox).Style(&Style->Field).Font(St::Font(15)).IsPassword(bPassword)
+			.Text(FText::FromString(Get()))
+			.OnTextChanged_Lambda([Set](const FText& V) { Set(V.ToString()); })
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::InfoRow(const FText& Text, const FText& Value) const
+{
+	return SNew(SBox).MinDesiredHeight(St::S(46)).VAlign(VAlign_Center)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f)[Label(Text, 15, St::Text())]
+			+ SHorizontalBox::Slot().AutoWidth()[Label(Value, 15, St::Muted())]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::UrlRow(TSharedPtr<SEditableTextBox>& OutField, TFunction<void()> OnOpen)
+{
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0, St::S(10), 0, St::S(4)))
+		[
+			SAssignNew(OutField, SEditableTextBox).Style(&Style->Field).Font(St::Font(15)).Text(FText::FromString(DefaultUrl))
+			.VirtualKeyboardType(EKeyboardType::Keyboard_Web)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(10), St::S(10), 0, St::S(4)))
+		[
+			SNew(SBox).WidthOverride(St::S(88)).HeightOverride(St::S(44))
+			[
+				SNew(SButton).ButtonStyle(&Style->Primary).HAlign(HAlign_Center).VAlign(VAlign_Center)
+				.OnClicked_Lambda([OnOpen] { OnOpen(); return FReply::Handled(); })
+				[
+					Label(LOCTEXT("Open", "Open"), 15, St::Text(), true)
+				]
+			]
+		];
+}
+
+// ============================================================================
+// Test, Settings and options
+// ============================================================================
+
+TSharedRef<SWidget> SStashSampleApp::TestScreen()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	TSharedRef<SWidget> CardBlock = Block(LOCTEXT("CheckoutCard", "CHECKOUT CARD"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[UrlRow(CheckoutUrl, [this, S] { if (S.IsValid()) S->OpenCard(CheckoutUrl->GetText().ToString()); })]
+		+ SVerticalBox::Slot().AutoHeight()[MakeButton(LOCTEXT("GenerateCheckout", "Generate Checkout"), [this, S]
+		{
+			if (!S.IsValid()) return;
+			TWeakPtr<SEditableTextBox> Field = CheckoutUrl;
+			S->GenerateCheckout([S, Field](const FString& Url)
+			{
+				if (TSharedPtr<SEditableTextBox> F = Field.Pin()) F->SetText(FText::FromString(Url));
+				if (S.IsValid()) S->OpenCard(Url);
+			});
+		})]);
+
+	TSharedRef<SWidget> BrowserBlock = Block(LOCTEXT("Browser", "BROWSER"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[UrlRow(BrowserUrl, [this, S] { if (S.IsValid()) S->OpenBrowser(BrowserUrl->GetText().ToString()); })]
+		+ SVerticalBox::Slot().AutoHeight()[MakeButton(LOCTEXT("GenerateCheckout", "Generate Checkout"), [this, S]
+		{
+			if (!S.IsValid()) return;
+			TWeakPtr<SEditableTextBox> Field = BrowserUrl;
+			S->GenerateCheckout([S, Field](const FString& Url)
+			{
+				if (TSharedPtr<SEditableTextBox> F = Field.Pin()) F->SetText(FText::FromString(Url));
+				if (S.IsValid()) S->OpenBrowser(Url);
+			});
+		})]
+		+ SVerticalBox::Slot().AutoHeight()[MakeButton(LOCTEXT("OpenWebshop", "Open Webshop"), [this, S]
+		{
+			if (!S.IsValid()) return;
+			TWeakPtr<SEditableTextBox> Field = BrowserUrl;
+			S->GenerateWebshop([S, Field](const FString& Url)
+			{
+				if (TSharedPtr<SEditableTextBox> F = Field.Pin()) F->SetText(FText::FromString(Url));
+				if (S.IsValid()) S->OpenBrowser(Url);
+			});
+		})]);
+
+	TSharedRef<SWidget> LinkBlock = Block(LOCTEXT("LinkWebshop", "LINK WEBSHOP"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, St::S(5)))
+		[
+			MakeButton(LOCTEXT("ScanQr", "Scan QR Code"), [S] { if (S.IsValid()) S->OpenScanner(); }, &Style->Primary)
+		]);
+
+	return Scroll(Columns(
+		SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[CardBlock] + SVerticalBox::Slot().AutoHeight()[LinkBlock],
+		SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[BrowserBlock]));
+}
+
+TSharedRef<SWidget> SStashSampleApp::SettingsScreen()
+{
+	const FString Version = Sample.IsValid() ? Sample->SdkVersion() : FString();
+	return Scroll(Columns(
+		Block(LOCTEXT("PresentationOptions", "PRESENTATION OPTIONS"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[NavRow(LOCTEXT("CardOptionsNav", "Card options"), EScreen::CardOptions)]
+			+ SVerticalBox::Slot().AutoHeight()[Divider()]
+			+ SVerticalBox::Slot().AutoHeight()[NavRow(LOCTEXT("BrowserOptionsNav", "Browser options"), EScreen::BrowserOptions)]
+			+ SVerticalBox::Slot().AutoHeight()[Divider()]
+			+ SVerticalBox::Slot().AutoHeight()[NavRow(LOCTEXT("ScannerOptionsNav", "QR Code scan options"), EScreen::ScannerOptions)]),
+		Block(LOCTEXT("About", "ABOUT"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[InfoRow(LOCTEXT("SdkVersion", "SDK version"), FText::FromString(Version))])));
+}
+
+TSharedRef<SWidget> SStashSampleApp::CardOptionsScreen()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	auto Config = [S]() -> FStashCardConfig& { static FStashCardConfig Fallback; return S.IsValid() ? S->CardConfig : Fallback; };
+
+	TSharedRef<SVerticalBox> Left = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Block(LOCTEXT("General", "GENERAL"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[ToggleRow(LOCTEXT("PreferPortrait", "Prefer portrait"),
+				[Config] { return Config().OrientationPreference == EStashOrientationPreference::Portrait; },
+				[Config](bool On) { Config().OrientationPreference = On ? EStashOrientationPreference::Portrait : EStashOrientationPreference::FollowHost; })]
+			+ SVerticalBox::Slot().AutoHeight()[Divider()]
+			+ SVerticalBox::Slot().AutoHeight()[ToggleRow(LOCTEXT("AllowDismiss", "Allow dismissal"),
+				[Config] { return Config().bAllowDismiss; }, [Config](bool On) { Config().bAllowDismiss = On; })]
+			+ SVerticalBox::Slot().AutoHeight()[Divider()]
+			+ SVerticalBox::Slot().AutoHeight()[ToggleRow(LOCTEXT("AutoClose", "Auto-close on payment event"),
+				[Config] { return Config().bAutoClose; }, [Config](bool On) { Config().bAutoClose = On; })])];
+	if (IsAndroid() || !IsMobile())
+	{
+		Left->AddSlot().AutoHeight()[Block(LOCTEXT("Backdrop", "BACKDROP"),
+			ToggleRow(LOCTEXT("PortraitBackdrop", "Portrait backdrop"),
+				[S] { return S.IsValid() && S->bCaptureBackdrop; }, [S](bool On) { if (S.IsValid()) S->bCaptureBackdrop = On; }))];
+	}
+
+	TSharedRef<SWidget> Right = Block(LOCTEXT("ResponsiveSize", "RESPONSIVE SIZE"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[SliderRow(LOCTEXT("Width", "Preferred content width"), 240, 800,
+			[Config] { return Config().PreferredContentWidth; }, [Config](float V) { Config().PreferredContentWidth = V; })]
+		+ SVerticalBox::Slot().AutoHeight()[SliderRow(LOCTEXT("Height", "Preferred content height"), 240, 1200,
+			[Config] { return Config().PreferredContentHeight; }, [Config](float V) { Config().PreferredContentHeight = V; })]
+		+ SVerticalBox::Slot().AutoHeight()[SliderRow(LOCTEXT("MaxHeight", "Maximum content height (0 = unlimited)"), 0, 1400,
+			[Config] { return Config().MaximumContentHeight; }, [Config](float V) { Config().MaximumContentHeight = V; })]
+		+ SVerticalBox::Slot().AutoHeight()[SliderRow(LOCTEXT("Margin", "Edge margin"), 0, 64,
+			[Config] { return Config().EdgeMargin; }, [Config](float V) { Config().EdgeMargin = V; })]);
+
+	return Scroll(Columns(Left, Right));
+}
+
+TSharedRef<SWidget> SStashSampleApp::BrowserOptionsScreen()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+	if (IsAndroid() || !IsMobile())
+	{
+		Rows->AddSlot().AutoHeight()[ToggleRow(LOCTEXT("KeepAlive", "Keep-alive service (Android)"),
+			[S] { return S.IsValid() && S->bKeepAlive; }, [S](bool On) { if (S.IsValid()) S->bKeepAlive = On; })];
+	}
+	if (IsIOS() || !IsMobile())
+	{
+		Rows->AddSlot().AutoHeight()[ToggleRow(LOCTEXT("BrowserPortrait", "Prefer portrait (iOS)"),
+			[S] { return S.IsValid() && S->BrowserConfig.OrientationPreference == EStashOrientationPreference::Portrait; },
+			[S](bool On) { if (S.IsValid()) S->BrowserConfig.OrientationPreference = On ? EStashOrientationPreference::Portrait : EStashOrientationPreference::FollowHost; })];
+	}
+	return Scroll(Columns(Block(LOCTEXT("General", "GENERAL"), Rows), SNew(SSpacer)));
+}
+
+TSharedRef<SWidget> SStashSampleApp::ScannerOptionsScreen()
+{
+	return SAssignNew(ScannerHost, SBox)[ScannerForm()];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ScannerForm()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	auto Config = [S]() -> FStashScannerConfig& { static FStashScannerConfig Fallback; return S.IsValid() ? S->ScannerConfig : Fallback; };
+	auto Field = [this, Config](const FText& Text, FString FStashScannerConfig::* Member)
+	{
+		return FieldRow(Text, [Config, Member] { return Config().*Member; }, [Config, Member](const FString& V) { Config().*Member = V; });
+	};
+	TSharedRef<SWidget> Left = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Block(LOCTEXT("Header", "HEADER"), Field(LOCTEXT("HeaderText", "Header text"), &FStashScannerConfig::HeaderText))]
+		+ SVerticalBox::Slot().AutoHeight()[Block(LOCTEXT("InfoCallout", "INFO CALLOUT"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[ToggleRow(LOCTEXT("ShowCallout", "Show info callout"),
+				[Config] { return Config().bShowCallout; }, [Config](bool On) { Config().bShowCallout = On; })]
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("CalloutTitle", "Callout title"), &FStashScannerConfig::CalloutTitle)]
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("CalloutSubtitle", "Callout subtitle"), &FStashScannerConfig::CalloutSubtitle)])];
+	TSharedRef<SWidget> Right = Block(LOCTEXT("StatusText", "STATUS TEXT"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("CameraUnavailable", "Camera unavailable text"), &FStashScannerConfig::CameraUnavailableText)]
+		+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Connected", "Connected text"), &FStashScannerConfig::ConnectedText)]);
+	return Scroll(Columns(Left, Right));
+}
+
+// ============================================================================
+// Instances
+// ============================================================================
+
+TSharedRef<SWidget> SStashSampleApp::InstancesScreen()
+{
+	return Scroll(Columns(
+		Block(LOCTEXT("InstancesTitle", "INSTANCES"), SAssignNew(InstanceList, SVerticalBox)),
+		Block(LOCTEXT("AboutInstances", "ABOUT INSTANCES"),
+			SNew(STextBlock).Font(St::Font(13)).ColorAndOpacity(St::Muted()).AutoWrapText(true).Margin(FMargin(0, St::S(10)))
+			.Text(LOCTEXT("InstancesHelp", "An instance is an App ID and ingress secret from Stash Studio. The sample signs its checkout and webshop links with the selected one. They stay on this device; production games create links on their backend instead. Paste imports instances exported from the native sample.")))));
+}
+
+void SStashSampleApp::RefreshInstances()
+{
+	UStashSampleSubsystem* S = Sample.Get();
+	if (!InstanceList.IsValid() || !S)
+	{
+		return;
+	}
+	InstanceList->ClearChildren();
+	const TArray<FStashSampleInstance>& Instances = S->State()->Instances;
+	if (Instances.Num() == 0)
+	{
+		InstanceList->AddSlot().AutoHeight().Padding(FMargin(0, St::S(12)))
+		[
+			SNew(STextBlock).Font(St::Font(14)).ColorAndOpacity(St::Muted()).AutoWrapText(true)
+			.Text(LOCTEXT("NoInstances", "No instances yet. Add one with your App ID and ingress secret to generate real links."))
+		];
+		return;
+	}
+	for (int32 I = 0; I < Instances.Num(); ++I)
+	{
+		const FStashSampleInstance& Instance = Instances[I];
+		const FString Id = Instance.Id;
+		const bool bSelected = Id == S->State()->SelectedInstanceId;
+		if (I > 0)
+		{
+			InstanceList->AddSlot().AutoHeight()[Divider()];
+		}
+		InstanceList->AddSlot().AutoHeight()
+		[
+			SNew(SBox).MinDesiredHeight(St::S(50))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f)
+				[
+					SNew(SButton).ButtonStyle(&Style->Plain).VAlign(VAlign_Center)
+					.OnClicked_Lambda([this, Id] { if (Sample.IsValid()) Sample->SelectInstance(Id); RefreshInstances(); return FReply::Handled(); })
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, St::S(12), 0))
+						[
+							SNew(SBox).WidthOverride(St::S(20)).HeightOverride(St::S(20))
+							[
+								SNew(SImage).Image(bSelected ? &Style->RadioOnBrush : &Style->RadioOffBrush)
+							]
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							Label(FText::FromString(Instance.Name.IsEmpty() ? TEXT("(unnamed)") : Instance.Name), 15, St::Text())
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0))
+						[
+							SNew(SBorder).BorderImage(Instance.bProduction ? &Style->TagProdBrush : &Style->TagTestBrush)
+							.Padding(FMargin(St::S(8), St::S(2)))
+							[
+								Label(FText::FromString(Instance.bProduction ? TEXT("PROD") : TEXT("TEST")), 11,
+									Instance.bProduction ? St::Danger() : St::Accent(), true)
+							]
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).HeightOverride(St::S(34))
+					[
+						SNew(SButton).ButtonStyle(&Style->Action).VAlign(VAlign_Center).ContentPadding(FMargin(St::S(14), 0))
+						.OnClicked_Lambda([this, Id] { EditingId = Id; Show(EScreen::InstanceEdit); return FReply::Handled(); })
+						[
+							Label(LOCTEXT("Edit", "Edit"), 14, St::Accent(), true)
+						]
+					]
+				]
+			]
+		];
+	}
+}
+
+TSharedRef<SWidget> SStashSampleApp::InstanceEditScreen()
+{
+	return SAssignNew(InstanceHost, SBox);
+}
+
+TSharedRef<SWidget> SStashSampleApp::InstanceForm()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	const FString Id = EditingId;
+	// Each edit finds the instance again (the array may have changed) and saves right away.
+	auto Find = [S, Id]() -> FStashSampleInstance*
+	{
+		return S.IsValid() ? S->State()->Instances.FindByPredicate([&Id](const FStashSampleInstance& I) { return I.Id == Id; }) : nullptr;
+	};
+	auto Field = [this, Find, S](const FText& Text, FString FStashSampleInstance::* Member, bool bPassword = false)
+	{
+		return FieldRow(Text,
+			[Find, Member] { FStashSampleInstance* I = Find(); return I ? I->*Member : FString(); },
+			[Find, Member, S](const FString& V) { if (FStashSampleInstance* I = Find()) { I->*Member = V.TrimStartAndEnd(); S->SaveState(); } },
+			bPassword);
+	};
+	return Scroll(Columns(
+		Block(LOCTEXT("Instance", "INSTANCE"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Name", "Name"), &FStashSampleInstance::Name)]
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("AppId", "App ID"), &FStashSampleInstance::AppId)]
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Secret", "Ingress secret"), &FStashSampleInstance::Secret, true)]),
+		Block(LOCTEXT("Player", "PLAYER AND ENVIRONMENT"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("UserId", "User ID"), &FStashSampleInstance::UserId)]
+			+ SVerticalBox::Slot().AutoHeight()[ToggleRow(LOCTEXT("Production", "Production"),
+				[Find] { FStashSampleInstance* I = Find(); return I && I->bProduction; },
+				[Find, S](bool On) { if (FStashSampleInstance* I = Find()) { I->bProduction = On; S->SaveState(); } })])));
+}
+
+// ============================================================================
+// Shop (stash-pay-demoapp's game store)
+// ============================================================================
+
+TSharedRef<SWidget> SStashSampleApp::ShopCounter(FName Icon, TFunction<int32()> Count) const
+{
+	return SNew(SBox).HeightOverride(St::S(40))
+		[
+			SNew(SBorder).BorderImage(&Style->ShopChip).Padding(FMargin(St::S(10), 0)).VAlign(VAlign_Center)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(St::S(22)).HeightOverride(St::S(22))[SNew(SImage).Image(Style->Image(Icon))]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(6), 0, 0, 0))
+				[
+					SNew(STextBlock).Font(St::Font(15, true)).ColorAndOpacity(FLinearColor::White)
+					.Text_Lambda([Count] { return FText::AsNumber(Count()); })
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
+{
+	const FStashShopProduct& Product = UStashSampleSubsystem::Products()[Index];
+	const FText Price = FText::FromString(TEXT("$") + Product.Price);
+	return SNew(SBox).WidthOverride(St::S(168)).HeightOverride(St::S(206))
+		[
+			SNew(SOverlay)
+			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image(Product.Card))]
+			+ SOverlay::Slot().Padding(FMargin(St::S(12), 0, St::S(12), St::S(12)))
+			[
+				SNew(SVerticalBox)
+				// Title in the card's colored band (the top 22% of the art).
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(St::S(206) * 0.215f).VAlign(VAlign_Center).HAlign(HAlign_Center)
+					[
+						GameLabel(FText::FromString(Product.Name), 15)
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, St::S(8), 0, 0))
+				[
+					SNew(SBox).WidthOverride(St::S(72)).HeightOverride(St::S(72))
+					[
+						SNew(SOverlay)
+						+ SOverlay::Slot()[SNew(SImage).Image(Style->Image(Product.Slot))]
+						+ SOverlay::Slot().Padding(St::S(12))[SNew(SImage).Image(Style->Image(Product.Icon))]
+					]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f).VAlign(VAlign_Center).Padding(FMargin(St::S(2), St::S(4)))
+				[
+					SNew(STextBlock).Text(FText::FromString(Product.Description)).Font(St::Font(11, true))
+					.ColorAndOpacity(St::Rgb(0x6E, 0x52, 0x30)).Justification(ETextJustify::Center).AutoWrapText(true)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(St::S(40))
+					[
+						SNew(SButton).ButtonStyle(&Style->GreenButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
+						.IsEnabled_Lambda([this, Index] { return !Sample.IsValid() || !Sample->IsBuying() || Sample->BuyingIndex() == Index; })
+						.OnClicked_Lambda([this, Index] { if (Sample.IsValid()) Sample->Buy(Index); return FReply::Handled(); })
+						[
+							SNew(STextBlock).Font(St::Font(16, true)).ColorAndOpacity(St::Rgb(0x0F, 0x4C, 0x2A))
+							.ShadowOffset(FVector2D(0, St::S(1))).ShadowColorAndOpacity(FLinearColor(1, 1, 1, 0.4f))
+							.Text_Lambda([this, Index, Price] { return Sample.IsValid() && Sample->BuyingIndex() == Index ? FText::FromString(TEXT("...")) : Price; })
+						]
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ModalFrame(const FText& Title, TSharedRef<SWidget> Content, float Width, float Height) const
+{
+	return SNew(SBox).WidthOverride(St::S(Width)).HeightOverride(St::S(Height))
+		[
+			SNew(SOverlay)
+			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image("modal_base"))]
+			+ SOverlay::Slot()
+			[
+				SNew(SVerticalBox)
+				// The art's dark header band is the top 16%.
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(St::S(Height) * 0.155f).HAlign(HAlign_Center).VAlign(VAlign_Center)
+					[
+						GameLabel(Title, 18)
+					]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f).Padding(FMargin(St::S(Width) * 0.07f, St::S(10), St::S(Width) * 0.07f, St::S(18)))
+				[
+					Content
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopOption(const FText& Title, const FText& Description, bool bBrowser)
+{
+	return SNew(SButton).ButtonStyle(&Style->Plain).ContentPadding(0)
+		.OnClicked_Lambda([this, bBrowser]
+		{
+			if (Sample.IsValid())
+			{
+				Sample->State()->bShopBrowserCheckout = bBrowser;
+				Sample->SaveState();
+			}
+			return FReply::Handled();
+		})
+		[
+			SNew(SBorder).Padding(FMargin(St::S(12), St::S(10)))
+			.BorderImage_Lambda([this, bBrowser] { return Sample.IsValid() && Sample->State()->bShopBrowserCheckout == bBrowser ? &Style->OptionOn : &Style->OptionOff; })
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, St::S(12), 0))
+				[
+					SNew(SBox).WidthOverride(St::S(26)).HeightOverride(St::S(26))
+					[
+						SNew(SImage).Image(Style->Image("tickV1_icon_128px"))
+						.Visibility_Lambda([this, bBrowser] { return Sample.IsValid() && Sample->State()->bShopBrowserCheckout == bBrowser ? EVisibility::Visible : EVisibility::Hidden; })
+					]
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()[Label(Title, 15, St::Rgb(0x5A, 0x40, 0x30), true)]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock).Text(Description).Font(St::Font(12)).ColorAndOpacity(St::Rgb(0x8B, 0x6E, 0x50)).AutoWrapText(true)
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopSettingsDialog()
+{
+	return ModalFrame(LOCTEXT("ShopSettings", "Settings"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(6)))
+		[
+			Label(LOCTEXT("CheckoutMode", "CHECKOUT MODE"), 13, St::Rgb(0x5A, 0x40, 0x30), true)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(8)))
+		[
+			ShopOption(LOCTEXT("InApp", "In-App Checkout"), LOCTEXT("InAppHelp", "Show checkout dialog directly in game."), false)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			ShopOption(LOCTEXT("BrowserCheckout", "Browser Checkout"), LOCTEXT("BrowserHelp", "Use in-app browser to show checkout."), true)
+		]
+		+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+		[
+			SNew(SBox).WidthOverride(St::S(180)).HeightOverride(St::S(52))
+			[
+				SNew(SButton).ButtonStyle(&Style->YellowButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
+				.OnClicked_Lambda([this] { bShopSettings = false; return FReply::Handled(); })
+				[
+					SNew(STextBlock).Text(LOCTEXT("Done", "Done")).Font(St::Font(16, true)).ColorAndOpacity(St::Rgb(0x7A, 0x4B, 0x00))
+				]
+			]
+		], 380, 360);
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopResultDialog()
+{
+	return SNew(SBox).WidthOverride(St::S(360)).HeightOverride(St::S(390))
+		[
+			SNew(SOverlay)
+			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image("modal_base"))]
+			+ SOverlay::Slot()
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(St::S(390) * 0.155f).HAlign(HAlign_Center).VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Font(St::Font(18, true)).ColorAndOpacity(FLinearColor::White)
+						.ShadowOffset(FVector2D(0, St::S(1.5f))).ShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.55f))
+						.Text_Lambda([this] { return FText::FromString(ResultTitle); })
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, St::S(14), 0, 0))
+				[
+					SNew(SBox).WidthOverride(St::S(110)).HeightOverride(St::S(110))
+					[
+						SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SNew(SImage).Image_Lambda([this] { return bResultSuccess ? &Style->RewardCircle : &Style->FailCircle; })
+						]
+						+ SOverlay::Slot().Padding(St::S(22))
+						[
+							SNew(SImage).Image_Lambda([this] { return Style->Image(ResultIcon); })
+						]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(St::S(24), St::S(10), St::S(24), 0))
+				[
+					SNew(STextBlock).Font(St::Font(13, true)).ColorAndOpacity(St::Rgb(0x6B, 0x55, 0x38)).AutoWrapText(true)
+					.Justification(ETextJustify::Center)
+					.Text_Lambda([this] { return FText::FromString(ResultMessage); })
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)
+				[
+					SAssignNew(ResultGrantBox, SVerticalBox)
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, 0, 0, St::S(20)))
+				[
+					SNew(SBox).WidthOverride(St::S(180)).HeightOverride(St::S(52))
+					[
+						SNew(SButton).ButtonStyle(&Style->YellowButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
+						.OnClicked_Lambda([this] { bShopResult = false; return FReply::Handled(); })
+						[
+							SNew(STextBlock).Font(St::Font(16, true)).ColorAndOpacity(St::Rgb(0x7A, 0x4B, 0x00))
+							.Text_Lambda([this] { return bResultSuccess ? LOCTEXT("Awesome", "Awesome!") : LOCTEXT("Ok", "OK"); })
+						]
+					]
+				]
+			]
+		];
+}
+
+void SStashSampleApp::ShowPurchaseResult(bool bSuccess, const FStashShopProduct* Product, const TArray<FStashShopGrant>& Granted, const FString& Message)
+{
+	bResultSuccess = bSuccess;
+	ResultTitle = bSuccess ? TEXT("Purchase Complete") : TEXT("Purchase Failed");
+	ResultIcon = bSuccess ? (Product ? Product->Icon : FName("tickV1_icon_128px")) : FName("close_icon_128px");
+	ResultMessage = bSuccess ? (Granted.Num() > 0 ? TEXT("Added to your inventory") : TEXT("Items added to your inventory")) : Message;
+	ResultGrants = Granted;
+	if (ResultGrantBox.IsValid())
+	{
+		ResultGrantBox->ClearChildren();
+		for (const FStashShopGrant& Grant : ResultGrants)
+		{
+			ResultGrantBox->AddSlot().AutoHeight().Padding(FMargin(0, St::S(3)))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, St::S(8), 0))
+				[
+					SNew(SBox).WidthOverride(St::S(26)).HeightOverride(St::S(26))[SNew(SImage).Image(Style->Image(Grant.Icon))]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					Label(FText::FromString(Grant.Label), 16, St::Rgb(0x2A, 0x1B, 0x4A), true)
+				]
+			];
+		}
+	}
+	bShopSettings = false;
+	bShopResult = true;
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopScreen()
+{
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
+	TSharedRef<SHorizontalBox> Cards = SNew(SHorizontalBox);
+	for (int32 I = 0; I < UStashSampleSubsystem::Products().Num(); ++I)
+	{
+		Cards->AddSlot().AutoWidth().Padding(FMargin(St::S(8), 0))[ShopCard(I)];
+	}
+	const FString Version = S.IsValid() ? S->SdkVersion() : FString();
+
+	return SNew(SOverlay)
+		+ SOverlay::Slot()
+		[
+			SNew(SVerticalBox)
+			// Top bar: brand, inventory, settings.
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBorder).BorderImage(&Style->ShopBar).Padding(FMargin(St::S(16), St::S(8), St::S(16), St::S(10)))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBox).WidthOverride(St::S(30)).HeightOverride(St::S(30))[SNew(SImage).Image(Style->Image("stash_logo"))]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(St::S(10), 0))
+					[
+						Label(LOCTEXT("GameStore", "Stash Game Store"), 18, FLinearColor::White, true)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
+					[
+						ShopCounter("gem_icon_128px", [S] { return S.IsValid() ? S->State()->Gems : 0; })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
+					[
+						ShopCounter("coin_icon_128px", [S] { return S.IsValid() ? S->State()->Boosters : 0; })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
+					[
+						SNew(SBox).WidthOverride(St::S(40)).HeightOverride(St::S(40))
+						[
+							SNew(SButton).ButtonStyle(&Style->Plain).ContentPadding(0)
+							.OnClicked_Lambda([this] { bShopResult = false; bShopSettings = true; return FReply::Handled(); })
+							[
+								SNew(SBorder).BorderImage(&Style->ShopChip).Padding(St::S(8))
+								[
+									SNew(SImage).Image(Style->Image("settings_icon_128px"))
+								]
+							]
+						]
+					]
+				]
+			]
+			+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)
+			[
+				Cards
+			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, 0, 0, St::S(8)))
+			[
+				SNew(SBorder).BorderImage(&Style->ShopPill).Padding(FMargin(St::S(12), St::S(5)))
+				[
+					SNew(STextBlock).Font(St::Font(11, true)).ColorAndOpacity(St::Rgb(0xED, 0xE3, 0xFF))
+					.Text_Lambda([S, Version]
+					{
+						const bool bInstance = S.IsValid() && S->SelectedInstance();
+						const FString Mode = S.IsValid() && S->State()->bShopBrowserCheckout ? TEXT("browser") : TEXT("card");
+						return FText::FromString(FString::Printf(TEXT("Stash Native SDK %s  ·  %s checkout  ·  %s"), *Version, *Mode,
+							bInstance ? TEXT("links from the selected instance") : TEXT("test card (add an instance for real links)")));
+					})
+				]
+			]
+		]
+		// Dialogs over the store.
+		+ SOverlay::Slot()
+		[
+			SNew(SBorder).BorderImage(&Style->DimBrush).HAlign(HAlign_Center).VAlign(VAlign_Center)
+			.Visibility_Lambda([this] { return bShopSettings || bShopResult ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				SNew(SWidgetSwitcher).WidgetIndex_Lambda([this] { return bShopResult ? 1 : 0; })
+				+ SWidgetSwitcher::Slot()[ShopSettingsDialog()]
+				+ SWidgetSwitcher::Slot()[ShopResultDialog()]
+			]
+		];
+}
+
+#undef LOCTEXT_NAMESPACE
