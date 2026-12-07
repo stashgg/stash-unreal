@@ -36,7 +36,9 @@ namespace
 	// Screen gutter (scroll padding plus column padding) and the content width from which screens use two
 	// columns: landscape phones and tablets; portrait tablets stack them like phones.
 	constexpr float Gutter = 20.f;
-	constexpr float TwoColumnMinWidth = 600.f;
+	// Content width in units from which blocks flow into two columns, as in the Unity sample: portrait tablets and
+	// the iPhone Duo (600 units wide minus the gutters) get two columns instead of one stretched across the screen.
+	constexpr float TwoColumnMinWidth = 560.f;
 	// Shop cards at the landscape phone size, in the demo store's 0.72 aspect; the shop scale sizes them per screen.
 	constexpr float CardHeight = 224.f;
 	constexpr float CardWidth = 161.f;
@@ -883,7 +885,9 @@ void SStashSampleApp::RefreshInstances()
 						]
 						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 						[
-							Label(FText::FromString(Instance.Name.IsEmpty() ? TEXT("(unnamed)") : Instance.Name), 15, St::Text())
+							// Ends in an ellipsis instead of clipping when the column is narrow (two columns on tablets).
+							SNew(STextBlock).Text(FText::FromString(Instance.Name.IsEmpty() ? TEXT("(unnamed)") : Instance.Name))
+							.Font(St::Font(15)).ColorAndOpacity(St::Text()).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0))
 						[
