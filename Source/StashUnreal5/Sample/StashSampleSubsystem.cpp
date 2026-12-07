@@ -4,6 +4,7 @@
 #include "StashSampleSubsystem.h"
 
 #include "Dom/JsonObject.h"
+#include "HAL/PlatformMisc.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -32,8 +33,14 @@ namespace
 		TEXT("buttons/button_green"), TEXT("buttons/button_yellow"), TEXT("buttons/button_red"), TEXT("modals/modal_base"),
 		TEXT("icons/gem_icon_128px"), TEXT("icons/coin_icon_128px"), TEXT("icons/chestRuby_icon_128px"),
 		TEXT("icons/adventure_icon_128px"), TEXT("icons/store_icon_128px"), TEXT("icons/armor_icon_128px"),
-		TEXT("icons/settings_icon_128px"), TEXT("icons/tickV1_icon_128px"), TEXT("icons/close_icon_128px"),
+		TEXT("icons/tickV1_icon_128px"), TEXT("icons/close_icon_128px"),
 		TEXT("brand/stash_logo"), TEXT("brand/stash_wordmark")};
+
+	// The Howling Woods test instance every Stash sample ships as its default, with the native sample's values
+	// (MainViewModel.java, ViewController.swift). It is a test instance; no other instance's keys belong in source.
+	const TCHAR* TestInstanceName = TEXT("Howling Woods");
+	const TCHAR* TestInstanceAppId = TEXT("4fe1c1a4-b136-4187-82f2-61c9983eedf2");
+	const TCHAR* TestInstanceSecret = TEXT("VDBsMm5zRU9weHk5RTZ6X0p2Y3hnLVhrMHVvS21QMG5wYTBJcmhHUHdWTV93Y0dDWVluV0hQd1ZYWHRiYWk2UA==");
 }
 
 // ============================================================================
@@ -49,6 +56,14 @@ void UStashSampleSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	if (!Save)
 	{
 		Save = Cast<UStashSampleSave>(UGameplayStatics::CreateSaveGameObject(UStashSampleSave::StaticClass()));
+	}
+	if (!Save->bSeededTestInstance)
+	{
+		// First launch: the test instance comes first and is selected, so links work without typing.
+		Save->bSeededTestInstance = true;
+		Save->Instances.Insert(TestInstance(), 0);
+		Save->SelectedInstanceId = Save->Instances[0].Id;
+		SaveState();
 	}
 
 	if (UStashSubsystem* Stash = GetGameInstance()->GetSubsystem<UStashSubsystem>())
@@ -239,8 +254,16 @@ void UStashSampleSubsystem::GenerateWebshop(TFunction<void(const FString&)> Open
 		return;
 	}
 	TWeakObjectPtr<UStashSampleSubsystem> Self(this);
-	StashSampleLinks::RequestWebshopUrl(*Instance, TEXT("DEFAULT"), MoveTemp(Open),
+	// The store page, as the native sample asks for it.
+	StashSampleLinks::RequestWebshopUrl(*Instance, TEXT("STORE"), MoveTemp(Open),
 		[Self](const FString& Error) { if (Self.IsValid()) Self->Chip(TEXT("Webshop link failed: ") + Shorten(Error)); });
+}
+
+void UStashSampleSubsystem::SetLockLandscape(bool bLock)
+{
+	// As in the Unity sample: lock to one landscape orientation, or rotate with the device again.
+	bLockLandscape = bLock;
+	FPlatformMisc::SetAllowedDeviceOrientation(bLock ? EDeviceScreenOrientation::LandscapeLeft : EDeviceScreenOrientation::FullSensor);
 }
 
 FString UStashSampleSubsystem::SdkVersion() const
@@ -363,11 +386,26 @@ FStashSampleInstance& UStashSampleSubsystem::AddInstance()
 void UStashSampleSubsystem::DeleteInstance(const FString& Id)
 {
 	Save->Instances.RemoveAll([&Id](const FStashSampleInstance& I) { return I.Id == Id; });
+	if (Save->Instances.Num() == 0)
+	{
+		// As in the native sample: deleting the last instance brings the test instance back.
+		Save->Instances.Add(TestInstance());
+	}
 	if (Save->SelectedInstanceId == Id)
 	{
 		Save->SelectedInstanceId = Save->Instances.Num() > 0 ? Save->Instances[0].Id : FString();
 	}
 	SaveState();
+}
+
+FStashSampleInstance UStashSampleSubsystem::TestInstance()
+{
+	FStashSampleInstance Instance;
+	Instance.Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	Instance.Name = TestInstanceName;
+	Instance.AppId = TestInstanceAppId;
+	Instance.Secret = TestInstanceSecret;
+	return Instance;
 }
 
 void UStashSampleSubsystem::SelectInstance(const FString& Id)
@@ -451,10 +489,10 @@ void UStashSampleSubsystem::SaveState()
 const TArray<FStashShopProduct>& UStashSampleSubsystem::Products()
 {
 	static const TArray<FStashShopProduct> List = {
-		{TEXT("starter_pack"), TEXT("Starter Pack"), TEXT("500 gems + 3 boosters"), TEXT("4.99"), "gem_icon_128px", "card_purple", "itemSlot_purple", TEXT("IOS")},
-		{TEXT("gold_chest"), TEXT("Gold Chest"), TEXT("2,500 gems + epic skin"), TEXT("19.99"), "chestRuby_icon_128px", "card_yellow", "itemSlot_yellow", TEXT("IOS")},
-		{TEXT("battle_pass"), TEXT("Battle Pass"), TEXT("Season XII access"), TEXT("9.99"), "adventure_icon_128px", "card_green", "itemSlot_green", TEXT("ANDROID")},
-		{TEXT("mega_bundle"), TEXT("Mega Bundle"), TEXT("10,000 gems + legendary set"), TEXT("49.99"), "store_icon_128px", "card_red", "itemSlot_red", TEXT("ANDROID")},
+		{TEXT("adventurer_pouch"), TEXT("Adventurer's Pouch"), TEXT("500 Gems + 3 Boosters"), TEXT("4.99"), "gem_icon_128px", "card_purple", "itemSlot_purple", TEXT("IOS")},
+		{TEXT("shadow_chest"), TEXT("Shadow Chest"), TEXT("2,500 Gems + Epic Skin"), TEXT("19.99"), "chestRuby_icon_128px", "card_yellow", "itemSlot_yellow", TEXT("IOS")},
+		{TEXT("warrior_pass"), TEXT("Warrior's Pass"), TEXT("Season XII Access"), TEXT("9.99"), "adventure_icon_128px", "card_green", "itemSlot_green", TEXT("ANDROID")},
+		{TEXT("dragons_hoard"), TEXT("Dragon's Hoard"), TEXT("10,000 Gems + Legendary Set"), TEXT("49.99"), "store_icon_128px", "card_red", "itemSlot_red", TEXT("ANDROID")},
 	};
 	return List;
 }
@@ -470,8 +508,8 @@ void UStashSampleSubsystem::Buy(int32 ProductIndex)
 	const FStashSampleInstance* Instance = SelectedInstance();
 	if (!Instance)
 	{
-		// Without an instance the shop still demonstrates the flow: the test card can report every result.
-		OpenShopCheckout(TEXT("https://test.stashpreview.com/"));
+		// Only when the selection is lost; the test page still shows the flow.
+		OpenCard(TEXT("https://test.stashpreview.com/"));
 		return;
 	}
 	FStashQuickPayItem Item;
@@ -481,7 +519,8 @@ void UStashSampleSubsystem::Buy(int32 ProductIndex)
 	Item.PricePerItem = Product.Price;
 	TWeakObjectPtr<UStashSampleSubsystem> Self(this);
 	StashSampleLinks::RequestCheckoutUrl(*Instance, Item, Product.Platform,
-		[Self](const FString& Url) { if (Self.IsValid()) Self->OpenShopCheckout(Url); },
+		// The same card and options as the Test tab (Settings tab).
+		[Self](const FString& Url) { if (Self.IsValid()) Self->OpenCard(Url); },
 		[Self](const FString& Error)
 		{
 			if (Self.IsValid() && Self->App.IsValid())
@@ -494,42 +533,29 @@ void UStashSampleSubsystem::Buy(int32 ProductIndex)
 		});
 }
 
-void UStashSampleSubsystem::OpenShopCheckout(const FString& Url)
-{
-	if (Save->bShopBrowserCheckout)
-	{
-		UStashBlueprint::OpenBrowser(Url);
-	}
-	else
-	{
-		// The demo store's card: portrait on phones, also in this landscape-only game.
-		UStashBlueprint::OpenCardWithConfig(Url, UStashBlueprint::MakeStashCardConfig(EStashOrientationPreference::Portrait));
-	}
-}
-
 // The demo store grants on the client so it runs without a backend. A real game grants on its backend after
 // verifying the order; On Payment Success only tells the game to refresh.
 TArray<FStashShopGrant> UStashSampleSubsystem::Grant(const FStashShopProduct& Product)
 {
 	TArray<FStashShopGrant> Granted;
-	if (Product.Id == TEXT("starter_pack"))
+	if (Product.Id == TEXT("adventurer_pouch"))
 	{
 		Save->Gems += 500;
 		Save->Boosters += 3;
 		Granted = {{TEXT("500 Gems"), "gem_icon_128px"}, {TEXT("3 Boosters"), "coin_icon_128px"}};
 	}
-	else if (Product.Id == TEXT("gold_chest"))
+	else if (Product.Id == TEXT("shadow_chest"))
 	{
 		Save->Gems += 2500;
 		Save->OwnedSkins.Add(TEXT("Epic Skin"));
 		Granted = {{TEXT("2,500 Gems"), "gem_icon_128px"}, {TEXT("Epic Skin"), "armor_icon_128px"}};
 	}
-	else if (Product.Id == TEXT("battle_pass"))
+	else if (Product.Id == TEXT("warrior_pass"))
 	{
 		Save->bBattlePass = true;
 		Granted = {{TEXT("Season XII Access"), "adventure_icon_128px"}};
 	}
-	else if (Product.Id == TEXT("mega_bundle"))
+	else if (Product.Id == TEXT("dragons_hoard"))
 	{
 		Save->Gems += 10000;
 		Save->LegendarySets += 1;

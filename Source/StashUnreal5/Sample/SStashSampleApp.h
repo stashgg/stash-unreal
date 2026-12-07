@@ -14,7 +14,8 @@ struct FStashSampleStyle;
 
 /**
  * The sample's screens, laid out like the stash-unity test app and the native sample apps: a toolbar, the
- * Test, Settings, Instances and Shop tabs, option sub-screens, and callback chips over everything.
+ * Test, Settings, Sample Shop and Instances tabs, option sub-screens, and callback chips over everything.
+ * The layout follows the screen: it rotates, and one scale factor sizes everything for phones and tablets.
  */
 class SStashSampleApp : public SCompoundWidget
 {
@@ -81,13 +82,15 @@ private:
 	TSharedRef<SWidget> ShopScreen();
 	TSharedRef<SWidget> ShopCard(int32 Index);
 	TSharedRef<SWidget> ShopCounter(FName Icon, TFunction<int32()> Count) const;
-	TSharedRef<SWidget> ShopSettingsDialog();
 	TSharedRef<SWidget> ShopResultDialog();
-	TSharedRef<SWidget> ShopOption(const FText& Title, const FText& Description, bool bBrowser);
-	TSharedRef<SWidget> ModalFrame(const FText& Title, TSharedRef<SWidget> Content, float Width, float Height) const;
+	TSharedRef<SWidget> ShopBackground();
 
 	void RefreshInstances();
-	/** Safe area padding in Slate units (iOS: from UIKit; elsewhere SSafeZone does it). */
+	/** Reads the screen size and picks the scale and layout for it (see the .cpp). */
+	void UpdateLayout(const FVector2D& Size);
+	/** Content width in units, inside the gutters. */
+	float ContentWidth() const;
+	/** Safe area padding in layout units (iOS: from UIKit; elsewhere SSafeZone does it). */
 	FMargin SafePadding(bool bTop, bool bBottom) const;
 	TSharedRef<SWidget> SafeArea(TSharedRef<SWidget> Content, bool bTop = true, bool bBottom = true) const;
 	void RefreshChips();
@@ -115,8 +118,14 @@ private:
 	float LayoutScale = 1.f;
 	double NextSafeAreaRefresh = 0;
 
-	// Shop dialogs.
-	bool bShopSettings = false;
+	// Layout, refreshed every frame from the screen size.
+	float Scale = 1.f;              // sample units per Slate unit, relative to a landscape phone
+	FVector2D ScreenUnits = FVector2D(1040, 470);
+	bool bLandscape = true;
+	bool bWide = true;              // two columns
+	float ShopScale = 1.f;          // shop cards, top bar and text, relative to the landscape phone layout
+
+	// Shop result dialog.
 	bool bShopResult = false;
 	bool bResultSuccess = false;
 	FString ResultTitle;

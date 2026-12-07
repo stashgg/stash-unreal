@@ -8,7 +8,7 @@
 
 #include "StashSampleSave.generated.h"
 
-/** A named App ID and ingress secret pair, entered on the device. Never part of the project files. */
+/** A named App ID and ingress secret pair: the bundled Howling Woods test instance, or one entered on the device. */
 USTRUCT()
 struct FStashSampleInstance
 {
@@ -34,7 +34,7 @@ struct FStashSampleInstance
 	bool bProduction = false;
 };
 
-/** Everything the sample keeps between launches: instances, and the shop's inventory and checkout mode. */
+/** Everything the sample keeps between launches: instances and the shop's inventory. */
 UCLASS()
 class UStashSampleSave : public USaveGame
 {
@@ -64,7 +64,7 @@ public:
 	UPROPERTY()
 	TArray<FString> OwnedSkins;
 
-	/** Shop checkout: false opens the Stash card, true the in-game browser. */
+	/** Set once the Howling Woods test instance has been added, so a later edit or delete sticks. */
 	UPROPERTY()
-	bool bShopBrowserCheckout = false;
+	bool bSeededTestInstance = false;
 };

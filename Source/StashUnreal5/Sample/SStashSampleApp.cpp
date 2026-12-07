@@ -11,6 +11,7 @@
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SSafeZone.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -20,6 +21,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
+#include "SStashSampleGrid.h"
 #include "StashSampleSafeArea.h"
 #include "StashSampleStyle.h"
 
@@ -32,8 +34,17 @@ namespace
 	const TCHAR* DefaultUrl = TEXT("https://test.stashpreview.com/");
 	constexpr int32 MaxChips = 5;
 	constexpr float ChipSeconds = 6.f;
-	// Shop cards: room for a two-line description ("10,000 gems + legendary set").
+	// Screen gutter (scroll padding plus column padding) and the content width from which screens use two
+	// columns: landscape phones and tablets; portrait tablets stack them like phones.
+	constexpr float Gutter = 20.f;
+	constexpr float TwoColumnMinWidth = 600.f;
+	// Shop cards at the landscape phone size, in the demo store's 0.72 aspect; the shop scale sizes them per screen.
 	constexpr float CardHeight = 224.f;
+	constexpr float CardWidth = 161.f;
+	constexpr float CardGap = 16.f;
+	constexpr float TabBarHeight = 47.f;
+	constexpr float ShopBarHeight = 58.f;
+	constexpr float ShopFooterHeight = 34.f;
 
 	TSharedRef<STextBlock> Label(const FText& Text, float Px, const FLinearColor& Color, bool bBold = false)
 	{
@@ -63,7 +74,7 @@ const SStashSampleApp::FScreenInfo& SStashSampleApp::Info(EScreen Screen)
 		{LOCTEXT("Test", "Test"), EScreen::Count, FText::GetEmpty(), false},
 		{LOCTEXT("Settings", "Settings"), EScreen::Count, FText::GetEmpty(), false},
 		{LOCTEXT("Instances", "Instances"), EScreen::Count, LOCTEXT("Add", "Add"), false},
-		{LOCTEXT("Shop", "Shop"), EScreen::Count, FText::GetEmpty(), false},
+		{LOCTEXT("Shop", "Sample Shop"), EScreen::Count, FText::GetEmpty(), false},
 		{LOCTEXT("CardOptions", "Card options"), EScreen::Settings, LOCTEXT("Reset", "Reset"), false},
 		{LOCTEXT("BrowserOptions", "Browser options"), EScreen::Settings, FText::GetEmpty(), false},
 		{LOCTEXT("ScannerOptions", "QR Code scan options"), EScreen::Settings, LOCTEXT("Reset", "Reset"), false},
@@ -93,9 +104,9 @@ void SStashSampleApp::Show(EScreen Screen)
 
 void SStashSampleApp::Back()
 {
-	if (bShopResult || bShopSettings)
+	if (bShopResult)
 	{
-		bShopResult = bShopSettings = false;
+		bShopResult = false;
 		return;
 	}
 	const EScreen Parent = Info(Current).Parent;
@@ -171,76 +182,58 @@ void SStashSampleApp::Construct(const FArguments& InArgs)
 
 	ChildSlot
 	[
-		SNew(SOverlay)
-		+ SOverlay::Slot()
-		[
-			SNew(SImage).Image(&Style->BackgroundBrush)
-		]
-		// The shop's sky and hills reach the screen edges, under the safe area.
-		+ SOverlay::Slot()
+		// One scale for the whole sample, from the screen size (UpdateLayout).
+		SNew(SDPIScaler).DPIScale_Lambda([this] { return Scale; })
 		[
 			SNew(SOverlay)
-			.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-			+ SOverlay::Slot()[SNew(SImage).Image(&Style->SkyBrush)]
-			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(St::S(90), St::S(86), 0, 0))
+			+ SOverlay::Slot()
 			[
-				SNew(SBox).WidthOverride(St::S(120)).HeightOverride(St::S(34))[SNew(SImage).Image(&Style->Cloud)]
+				SNew(SImage).Image(&Style->BackgroundBrush)
 			]
-			+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(FMargin(0, St::S(120), St::S(70), 0))
+			// The shop's sky and hills reach the screen edges, under the safe area.
+			+ SOverlay::Slot()
 			[
-				SNew(SBox).WidthOverride(St::S(150)).HeightOverride(St::S(40))[SNew(SImage).Image(&Style->Cloud)]
+				ShopBackground()
 			]
-			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(-St::S(160), 0, St::S(260), -St::S(330)))
+			// Bar backgrounds reach the screen edges; the bars' content stays inside the safe area.
+			+ SOverlay::Slot()
 			[
-				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillFar)]
-			]
-			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(St::S(300), 0, -St::S(220), -St::S(350)))
-			[
-				SNew(SBox).HeightOverride(St::S(480))[SNew(SImage).Image(&Style->HillMid)]
-			]
-			+ SOverlay::Slot().VAlign(VAlign_Bottom).Padding(FMargin(-St::S(120), 0, -St::S(120), -St::S(400)))
-			[
-				SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillNear)]
-			]
-		]
-		// Bar backgrounds reach the screen edges; the bars' content stays inside the safe area.
-		+ SOverlay::Slot()
-		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()
-			[
-				SNew(SBox).HeightOverride_Lambda([this] { return St::S(48) + SafePadding(true, true).Top; })
-				.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
-				[
-					SNew(SImage).Image(&Style->BarBrush)
-				]
-			]
-			+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
-			+ SVerticalBox::Slot().AutoHeight()
-			[
-				SNew(SBox).Visibility(EVisibility::HitTestInvisible)
-				.HeightOverride_Lambda([this] { return St::S(46) + 1 + SafePadding(true, true).Bottom; })
-				[
-					SNew(SImage).Image(&Style->BarBrush)
-				]
-			]
-		]
-		+ SOverlay::Slot()
-		[
-			SafeArea(
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
-				+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
-				+ SVerticalBox::Slot().AutoHeight()[TabBar()])
-		]
-		// Callback chips, over everything; centered half width as in the Unity sample's landscape layout.
-		+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
-		[
-			SafeArea(
-				SNew(SBox).WidthOverride(St::S(440))
+				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SAssignNew(ChipBox, SVerticalBox)
-				], true, false)
+					SNew(SBox).HeightOverride_Lambda([this] { return St::S(48) + SafePadding(true, true).Top; })
+					.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+					[
+						SNew(SImage).Image(&Style->BarBrush)
+					]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).Visibility(EVisibility::HitTestInvisible)
+					.HeightOverride_Lambda([this] { return St::S(TabBarHeight) + SafePadding(true, true).Bottom; })
+					[
+						SNew(SImage).Image(&Style->BarBrush)
+					]
+				]
+			]
+			+ SOverlay::Slot()
+			[
+				SafeArea(
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()[Toolbar()]
+					+ SVerticalBox::Slot().FillHeight(1.f)[Screens]
+					+ SVerticalBox::Slot().AutoHeight()[TabBar()])
+			]
+			// Callback chips, over everything: full content width on narrow screens, centered half width on wide ones.
+			+ SOverlay::Slot().VAlign(VAlign_Top).HAlign(HAlign_Center).Padding(FMargin(0, St::S(54), 0, 0))
+			[
+				SafeArea(
+					SNew(SBox).WidthOverride_Lambda([this] { return St::S(bWide ? ContentWidth() / 2.f : ContentWidth()); })
+					[
+						SAssignNew(ChipBox, SVerticalBox)
+					], true, false)
+			]
 		]
 	];
 }
@@ -251,6 +244,7 @@ void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, 
 {
 	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
 	LayoutScale = FMath::Max(Geometry.Scale, 0.01f);
+	UpdateLayout(FVector2D(Geometry.GetLocalSize()));
 	// The insets settle after the window appears and after rotations; re-read them now and then.
 	if (StashSampleSafeArea::IsNative() && CurrentTime >= NextSafeAreaRefresh)
 	{
@@ -259,18 +253,56 @@ void SStashSampleApp::Tick(const FGeometry& Geometry, const double CurrentTime, 
 	}
 }
 
+void SStashSampleApp::UpdateLayout(const FVector2D& Size)
+{
+	if (Size.X <= 1.0 || Size.Y <= 1.0)
+	{
+		return;
+	}
+	// One unit is a fraction of the short screen side, as in the Unity sample: on phones 1/390 in portrait and
+	// 1/470 in landscape, on tablets (squarer than 1.6:1) 1/600 and 1/700. The screens are written in these units.
+	bLandscape = Size.X > Size.Y;
+	const float Short = float(FMath::Min(Size.X, Size.Y));
+	const bool bTablet = float(FMath::Max(Size.X, Size.Y)) / Short < 1.6f;
+	const float Reference = bTablet ? (bLandscape ? 700.f : 600.f) : (bLandscape ? 470.f : 390.f);
+	Scale = Short / (Reference * St::Unit);
+	ScreenUnits = Size / (St::Unit * Scale);
+	bWide = ContentWidth() >= TwoColumnMinWidth;
+
+	// Shop: four cards in a row in landscape (about 47% of the screen height, at most 70% of its width), a 2 x 2
+	// grid across the width in portrait; always with room for the top bar and the footnote.
+	const FMargin Safe = SafePadding(true, true) * (1.f / St::Unit);
+	const float Width = float(ScreenUnits.X) - Safe.Left - Safe.Right;
+	const float Height = float(ScreenUnits.Y) - Safe.Top - Safe.Bottom - TabBarHeight;
+	const float Chrome = ShopBarHeight + ShopFooterHeight + 2.f * CardGap;
+	const float Fit = bLandscape
+		? FMath::Min(0.47f * float(ScreenUnits.Y) / CardHeight, 0.70f * Width / (4.f * CardWidth + 3.f * CardGap))
+		: 0.86f * Width / (2.f * CardWidth + CardGap);
+	const float Rows = bLandscape ? CardHeight : 2.f * CardHeight + CardGap;
+	ShopScale = FMath::Max(0.2f, FMath::Min(Fit, Height / (Rows + Chrome)));
+}
+
+float SStashSampleApp::ContentWidth() const
+{
+	const FMargin Safe = SafePadding(false, false) * (1.f / St::Unit);
+	return FMath::Max(0.f, float(ScreenUnits.X) - Safe.Left - Safe.Right - 2.f * Gutter);
+}
+
 FMargin SStashSampleApp::SafePadding(bool bTop, bool bBottom) const
 {
+	// Pixels to the scaled Slate units the screens are laid out in.
 	const FMargin Pixels = StashSampleSafeArea::PixelInsets();
-	return FMargin(Pixels.Left / LayoutScale, bTop ? Pixels.Top / LayoutScale : 0.f,
-		Pixels.Right / LayoutScale, bBottom ? Pixels.Bottom / LayoutScale : 0.f);
+	const float PerUnit = LayoutScale * Scale;
+	return FMargin(Pixels.Left / PerUnit, bTop ? Pixels.Top / PerUnit : 0.f,
+		Pixels.Right / PerUnit, bBottom ? Pixels.Bottom / PerUnit : 0.f);
 }
 
 TSharedRef<SWidget> SStashSampleApp::SafeArea(TSharedRef<SWidget> Content, bool bTop, bool bBottom) const
 {
 	if (StashSampleSafeArea::IsNative())
 	{
-		return SNew(SBox).Padding_Lambda([this, bTop, bBottom] { return SafePadding(bTop, bBottom); })[Content];
+		// The shop's top bar runs up under the status bar and pads itself.
+		return SNew(SBox).Padding_Lambda([this, bTop, bBottom] { return SafePadding(bTop && Current != EScreen::Shop, bBottom); })[Content];
 	}
 	return SNew(SSafeZone).PadTop(bTop).PadBottom(bBottom)[Content];
 }
@@ -377,9 +409,9 @@ TSharedRef<SWidget> SStashSampleApp::TabBar()
 		Row->AddSlot().FillWidth(1.f)
 		[
 			SNew(SButton).ButtonStyle(&Style->Nav).HAlign(HAlign_Center).VAlign(VAlign_Center)
-			.OnClicked_Lambda([this, Screen] { bShopSettings = bShopResult = false; Show(Screen); return FReply::Handled(); })
+			.OnClicked_Lambda([this, Screen] { bShopResult = false; Show(Screen); return FReply::Handled(); })
 			[
-				SNew(STextBlock).Text(Info(Screen).Title).Font(St::Font(15, true))
+				SNew(STextBlock).Text(Info(Screen).Title).Font_Lambda([this] { return St::Font(bWide ? 15 : 13, true); })
 				.ColorAndOpacity_Lambda([this, Screen] { return FSlateColor(Tab() == Screen ? St::Accent() : St::Muted()); })
 			]
 		];
@@ -473,9 +505,11 @@ TSharedRef<SWidget> SStashSampleApp::Block(const FText& Title, TSharedRef<SWidge
 
 TSharedRef<SWidget> SStashSampleApp::Columns(TSharedRef<SWidget> Left, TSharedRef<SWidget> Right) const
 {
-	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(St::S(8), 0))[Left]
-		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(St::S(8), 0))[Right];
+	// Two columns on wide screens, one below the other on narrow ones; switches as the screen rotates.
+	TSharedRef<SStashSampleGrid> Grid = SNew(SStashSampleGrid).Columns_Lambda([this] { return bWide ? 2 : 1; });
+	Grid->AddCell(SNew(SBox).Padding(FMargin(St::S(8), 0))[Left]);
+	Grid->AddCell(SNew(SBox).Padding(FMargin(St::S(8), 0))[Right]);
+	return Grid;
 }
 
 TSharedRef<SWidget> SStashSampleApp::Scroll(TSharedRef<SWidget> Content) const
@@ -689,6 +723,7 @@ TSharedRef<SWidget> SStashSampleApp::TestScreen()
 TSharedRef<SWidget> SStashSampleApp::SettingsScreen()
 {
 	const FString Version = Sample.IsValid() ? Sample->SdkVersion() : FString();
+	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
 	return Scroll(Columns(
 		Block(LOCTEXT("PresentationOptions", "PRESENTATION OPTIONS"),
 			SNew(SVerticalBox)
@@ -697,9 +732,12 @@ TSharedRef<SWidget> SStashSampleApp::SettingsScreen()
 			+ SVerticalBox::Slot().AutoHeight()[NavRow(LOCTEXT("BrowserOptionsNav", "Browser options"), EScreen::BrowserOptions)]
 			+ SVerticalBox::Slot().AutoHeight()[Divider()]
 			+ SVerticalBox::Slot().AutoHeight()[NavRow(LOCTEXT("ScannerOptionsNav", "QR Code scan options"), EScreen::ScannerOptions)]),
-		Block(LOCTEXT("About", "ABOUT"),
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[InfoRow(LOCTEXT("SdkVersion", "SDK version"), FText::FromString(Version))])));
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Block(LOCTEXT("Other", "OTHER"),
+			ToggleRow(LOCTEXT("LockLandscape", "Lock app to landscape"),
+				[S] { return S.IsValid() && S->IsLandscapeLocked(); }, [S](bool On) { if (S.IsValid()) S->SetLockLandscape(On); }))]
+		+ SVerticalBox::Slot().AutoHeight()[Block(LOCTEXT("About", "ABOUT"),
+			InfoRow(LOCTEXT("SdkVersion", "SDK version"), FText::FromString(Version)))]));
 }
 
 TSharedRef<SWidget> SStashSampleApp::CardOptionsScreen()
@@ -796,7 +834,7 @@ TSharedRef<SWidget> SStashSampleApp::InstancesScreen()
 		Block(LOCTEXT("InstancesTitle", "INSTANCES"), SAssignNew(InstanceList, SVerticalBox)),
 		Block(LOCTEXT("AboutInstances", "ABOUT INSTANCES"),
 			SNew(STextBlock).Font(St::Font(13)).ColorAndOpacity(St::Muted()).AutoWrapText(true).Margin(FMargin(0, St::S(10)))
-			.Text(LOCTEXT("InstancesHelp", "An instance is an App ID and ingress secret from Stash Studio. The sample signs its checkout and webshop links with the selected one. They stay on this device; production games create links on their backend instead. Paste imports instances exported from the native sample.")))));
+			.Text(LOCTEXT("InstancesHelp", "An instance is an App ID and ingress secret from Stash Studio. The sample signs its checkout and webshop links, and the shop's purchases, with the selected one. Howling Woods is the shared test instance of the Stash samples. Instances you add stay on this device; production games create links on their backend instead. Paste imports instances exported from the native sample.")))));
 }
 
 void SStashSampleApp::RefreshInstances()
@@ -938,17 +976,17 @@ TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
 {
 	const FStashShopProduct& Product = UStashSampleSubsystem::Products()[Index];
 	const FText Price = FText::FromString(TEXT("$") + Product.Price);
-	return SNew(SBox).WidthOverride(St::S(168)).HeightOverride(St::S(CardHeight))
+	return SNew(SBox).WidthOverride(St::S(CardWidth)).HeightOverride(St::S(CardHeight))
 		[
 			SNew(SOverlay)
 			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image(Product.Card))]
 			+ SOverlay::Slot().Padding(FMargin(St::S(12), 0, St::S(12), St::S(12)))
 			[
 				SNew(SVerticalBox)
-				// Title in the card's colored band (the top 22% of the art).
+				// Title in the card's colored band (the top 22% of the art); long names take two lines.
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBox).HeightOverride(St::S(CardHeight) * 0.215f).VAlign(VAlign_Center).HAlign(HAlign_Center)
+					SNew(SBox).HeightOverride(St::S(CardHeight) * 0.215f).VAlign(VAlign_Center).HAlign(HAlign_Fill)
 					[
 						GameLabel(FText::FromString(Product.Name), 15)
 					]
@@ -988,99 +1026,6 @@ TSharedRef<SWidget> SStashSampleApp::ShopCard(int32 Index)
 				]
 			]
 		];
-}
-
-TSharedRef<SWidget> SStashSampleApp::ModalFrame(const FText& Title, TSharedRef<SWidget> Content, float Width, float Height) const
-{
-	return SNew(SBox).WidthOverride(St::S(Width)).HeightOverride(St::S(Height))
-		[
-			SNew(SOverlay)
-			+ SOverlay::Slot()[SNew(SImage).Image(Style->Image("modal_base"))]
-			+ SOverlay::Slot()
-			[
-				SNew(SVerticalBox)
-				// The art's dark header band is the top 16%.
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SBox).HeightOverride(St::S(Height) * 0.155f).HAlign(HAlign_Center).VAlign(VAlign_Center)
-					[
-						GameLabel(Title, 18)
-					]
-				]
-				+ SVerticalBox::Slot().FillHeight(1.f).Padding(FMargin(St::S(Width) * 0.07f, St::S(10), St::S(Width) * 0.07f, St::S(18)))
-				[
-					Content
-				]
-			]
-		];
-}
-
-TSharedRef<SWidget> SStashSampleApp::ShopOption(const FText& Title, const FText& Description, bool bBrowser)
-{
-	return SNew(SButton).ButtonStyle(&Style->Plain).ContentPadding(0)
-		.OnClicked_Lambda([this, bBrowser]
-		{
-			if (Sample.IsValid())
-			{
-				Sample->State()->bShopBrowserCheckout = bBrowser;
-				Sample->SaveState();
-			}
-			return FReply::Handled();
-		})
-		[
-			SNew(SBorder).Padding(FMargin(St::S(12), St::S(10)))
-			.BorderImage_Lambda([this, bBrowser] { return Sample.IsValid() && Sample->State()->bShopBrowserCheckout == bBrowser ? &Style->OptionOn : &Style->OptionOff; })
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0, 0, St::S(12), 0))
-				[
-					SNew(SBox).WidthOverride(St::S(26)).HeightOverride(St::S(26))
-					[
-						SNew(SImage).Image(Style->Image("tickV1_icon_128px"))
-						.Visibility_Lambda([this, bBrowser] { return Sample.IsValid() && Sample->State()->bShopBrowserCheckout == bBrowser ? EVisibility::Visible : EVisibility::Hidden; })
-					]
-				]
-				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()[Label(Title, 15, St::Rgb(0x5A, 0x40, 0x30), true)]
-					+ SVerticalBox::Slot().AutoHeight()
-					[
-						SNew(STextBlock).Text(Description).Font(St::Font(12)).ColorAndOpacity(St::Rgb(0x8B, 0x6E, 0x50)).AutoWrapText(true)
-					]
-				]
-			]
-		];
-}
-
-TSharedRef<SWidget> SStashSampleApp::ShopSettingsDialog()
-{
-	return ModalFrame(LOCTEXT("ShopSettings", "Settings"),
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(6)))
-		[
-			Label(LOCTEXT("CheckoutMode", "CHECKOUT MODE"), 13, St::Rgb(0x5A, 0x40, 0x30), true)
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, St::S(8)))
-		[
-			ShopOption(LOCTEXT("InApp", "In-App Checkout"), LOCTEXT("InAppHelp", "Show checkout dialog directly in game."), false)
-		]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			ShopOption(LOCTEXT("BrowserCheckout", "Browser Checkout"), LOCTEXT("BrowserHelp", "Use in-app browser to show checkout."), true)
-		]
-		+ SVerticalBox::Slot().FillHeight(1.f)[SNew(SSpacer)]
-		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-		[
-			SNew(SBox).WidthOverride(St::S(180)).HeightOverride(St::S(52))
-			[
-				SNew(SButton).ButtonStyle(&Style->YellowButton).HAlign(HAlign_Center).VAlign(VAlign_Center)
-				.OnClicked_Lambda([this] { bShopSettings = false; return FReply::Handled(); })
-				[
-					SNew(STextBlock).Text(LOCTEXT("Done", "Done")).Font(St::Font(16, true)).ColorAndOpacity(St::Rgb(0x7A, 0x4B, 0x00))
-				]
-			]
-		], 380, 360);
 }
 
 TSharedRef<SWidget> SStashSampleApp::ShopResultDialog()
@@ -1168,89 +1113,122 @@ void SStashSampleApp::ShowPurchaseResult(bool bSuccess, const FStashShopProduct*
 			];
 		}
 	}
-	bShopSettings = false;
 	bShopResult = true;
+}
+
+TSharedRef<SWidget> SStashSampleApp::ShopBackground()
+{
+	// Sky, clouds and outlined hills, placed in fractions of the screen so they fit either orientation. In portrait
+	// the hills reach further past the sides, so they stay wide, round hills on a narrow screen.
+	auto Width = [this] { return float(ScreenUnits.X) * (bLandscape ? 1.f : 2.f); };
+	auto Height = [this] { return float(ScreenUnits.Y); };
+	auto Shift = [this] { return bLandscape ? 0.f : -float(ScreenUnits.X) * 0.5f; };
+	return SNew(SOverlay)
+		.Visibility_Lambda([this] { return Current == EScreen::Shop ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+		+ SOverlay::Slot()[SNew(SImage).Image(&Style->SkyBrush)]
+		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)
+		.Padding(TAttribute<FMargin>::CreateLambda([this, Height] { return FMargin(St::S(0.09f * float(ScreenUnits.X)), St::S(0.18f * Height()), 0, 0); }))
+		[
+			SNew(SBox).WidthOverride(St::S(120)).HeightOverride(St::S(34))[SNew(SImage).Image(&Style->Cloud)]
+		]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top)
+		.Padding(TAttribute<FMargin>::CreateLambda([this, Height] { return FMargin(0, St::S((bLandscape ? 0.26f : 0.52f) * Height()), St::S(0.07f * float(ScreenUnits.X)), 0); }))
+		[
+			SNew(SBox).WidthOverride(St::S(150)).HeightOverride(St::S(40))[SNew(SImage).Image(&Style->Cloud)]
+		]
+		+ SOverlay::Slot().VAlign(VAlign_Bottom)
+		.Padding(TAttribute<FMargin>::CreateLambda([Width, Shift] { return FMargin(St::S(Shift() - 0.15f * Width()), 0, St::S(0.25f * Width() + Shift()), -St::S(330)); }))
+		[
+			SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillFar)]
+		]
+		+ SOverlay::Slot().VAlign(VAlign_Bottom)
+		.Padding(TAttribute<FMargin>::CreateLambda([Width, Shift] { return FMargin(St::S(0.29f * Width() + Shift()), 0, St::S(Shift() - 0.21f * Width()), -St::S(350)); }))
+		[
+			SNew(SBox).HeightOverride(St::S(480))[SNew(SImage).Image(&Style->HillMid)]
+		]
+		+ SOverlay::Slot().VAlign(VAlign_Bottom)
+		.Padding(TAttribute<FMargin>::CreateLambda([Width, Shift] { return FMargin(St::S(Shift() - 0.115f * Width()), 0, St::S(Shift() - 0.115f * Width()), -St::S(400)); }))
+		[
+			SNew(SBox).HeightOverride(St::S(470))[SNew(SImage).Image(&Style->HillNear)]
+		];
 }
 
 TSharedRef<SWidget> SStashSampleApp::ShopScreen()
 {
 	TWeakObjectPtr<UStashSampleSubsystem> S = Sample;
-	TSharedRef<SHorizontalBox> Cards = SNew(SHorizontalBox);
+	TSharedRef<SStashSampleGrid> Cards = SNew(SStashSampleGrid)
+		.Columns_Lambda([this] { return bLandscape ? 4 : 2; })
+		.Stretch(false).ColumnGap(St::S(CardGap)).RowGap(St::S(CardGap));
 	for (int32 I = 0; I < UStashSampleSubsystem::Products().Num(); ++I)
 	{
-		Cards->AddSlot().AutoWidth().Padding(FMargin(St::S(8), 0))[ShopCard(I)];
+		Cards->AddCell(ShopCard(I));
 	}
 	const FString Version = S.IsValid() ? S->SdkVersion() : FString();
 
-	return SNew(SOverlay)
-		+ SOverlay::Slot()
+	// The shop scale (UpdateLayout) sizes the cards, the top bar and the text together.
+	return SNew(SDPIScaler).DPIScale_Lambda([this] { return ShopScale; })
 		[
-			SNew(SVerticalBox)
-			// Top bar: brand, inventory, settings.
-			+ SVerticalBox::Slot().AutoHeight()
+			SNew(SOverlay)
+			+ SOverlay::Slot()
 			[
-				SNew(SBorder).BorderImage(&Style->ShopBar).Padding(FMargin(St::S(16), St::S(8), St::S(16), St::S(10)))
+				SNew(SVerticalBox)
+				// Top bar: brand and inventory; it runs up under the status bar.
+				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SHorizontalBox)
-					// The Stash wordmark (2000 x 506).
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
+					SNew(SBorder).BorderImage(&Style->ShopBar)
+					.Padding_Lambda([this] { return FMargin(St::S(16), St::S(8) + SafePadding(true, false).Top / ShopScale, St::S(16), St::S(10)); })
 					[
-						SNew(SBox).WidthOverride(St::S(30) * 2000.f / 506.f).HeightOverride(St::S(30))[SNew(SImage).Image(Style->Image("stash_wordmark"))]
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.f)[SNew(SSpacer)]
-					// Inventory, once there is some (as in the demo store).
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
-					[
-						SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Gems > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+						SNew(SHorizontalBox)
+						// The Stash wordmark (2000 x 506).
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 						[
-							ShopCounter("gem_icon_128px", [S] { return S.IsValid() ? S->State()->Gems : 0; })
+							SNew(SBox).WidthOverride(St::S(30) * 2000.f / 506.f).HeightOverride(St::S(30))[SNew(SImage).Image(Style->Image("stash_wordmark"))]
 						]
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
-					[
-						SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Boosters > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 						[
-							ShopCounter("coin_icon_128px", [S] { return S.IsValid() ? S->State()->Boosters : 0; })
+							SNew(SBox).HeightOverride(St::S(40))
 						]
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
-					[
-						SNew(SBox).WidthOverride(St::S(40)).HeightOverride(St::S(40))
+						// Inventory, once there is some (as in the demo store).
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
 						[
-							SNew(SButton).ButtonStyle(&Style->Plain).ContentPadding(0)
-							.OnClicked_Lambda([this] { bShopResult = false; bShopSettings = true; return FReply::Handled(); })
+							SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Gems > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
 							[
-								SNew(SBorder).BorderImage(&Style->ShopChip).Padding(St::S(8))
-								[
-									SNew(SImage).Image(Style->Image("settings_icon_128px"))
-								]
+								ShopCounter("gem_icon_128px", [S] { return S.IsValid() ? S->State()->Gems : 0; })
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(St::S(8), 0, 0, 0))
+						[
+							SNew(SBox).Visibility_Lambda([S] { return S.IsValid() && S->State()->Boosters > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+							[
+								ShopCounter("coin_icon_128px", [S] { return S.IsValid() ? S->State()->Boosters : 0; })
 							]
 						]
 					]
 				]
-			]
-			+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)
-			[
-				Cards
-			]
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, 0, 0, St::S(8)))
-			[
-				SNew(SBorder).BorderImage(&Style->ShopPill).Padding(FMargin(St::S(12), St::S(5)))
+				+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)
 				[
-					SNew(STextBlock).Font(St::Font(11, true)).ColorAndOpacity(St::Rgb(0xED, 0xE3, 0xFF))
-					.Text(FText::FromString(TEXT("Stash Native SDK ") + Version))
+					Cards
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0, 0, 0, St::S(8)))
+				[
+					SNew(SBorder).BorderImage(&Style->ShopPill).Padding(FMargin(St::S(12), St::S(5)))
+					[
+						SNew(STextBlock).Font(St::Font(11, true)).ColorAndOpacity(St::Rgb(0xED, 0xE3, 0xFF))
+						.Text(FText::FromString(TEXT("Stash Native SDK ") + Version))
+					]
 				]
 			]
-		]
-		// Dialogs over the store.
-		+ SOverlay::Slot()
-		[
-			SNew(SBorder).BorderImage(&Style->DimBrush).HAlign(HAlign_Center).VAlign(VAlign_Center)
-			.Visibility_Lambda([this] { return bShopSettings || bShopResult ? EVisibility::Visible : EVisibility::Collapsed; })
+			// The purchase result over the store, shrunk to fit small screens.
+			+ SOverlay::Slot()
 			[
-				SNew(SWidgetSwitcher).WidgetIndex_Lambda([this] { return bShopResult ? 1 : 0; })
-				+ SWidgetSwitcher::Slot()[ShopSettingsDialog()]
-				+ SWidgetSwitcher::Slot()[ShopResultDialog()]
+				SNew(SBorder).BorderImage(&Style->DimBrush).Padding(St::S(16))
+				.Visibility_Lambda([this] { return bShopResult ? EVisibility::Visible : EVisibility::Collapsed; })
+				[
+					SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
+					[
+						ShopResultDialog()
+					]
+				]
 			]
 		];
 }

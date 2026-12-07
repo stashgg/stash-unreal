@@ -69,8 +69,6 @@ FStashSampleStyle::FStashSampleStyle(const UStashSampleSubsystem& Sample)
 	, ShopBar(Rgb(0x1F, 0x1B, 0x2E), FVector4(0, 0, S(28), S(28)))
 	, ShopChip(Rgb(0x13, 0x10, 0x1F), S(12), Rgb(0, 0, 0), S(2))
 	, ShopPill(Rgb(0x1F, 0x1B, 0x2E, 0xCC), S(20), Rgb(0, 0, 0), S(1.5f))
-	, OptionOn(Rgb(0xFF, 0xE3, 0xA3), S(12), Rgb(0xB9, 0x7A, 0x12), S(2.5f))
-	, OptionOff(Rgb(0xFF, 0xF6, 0xE0), S(12), Rgb(0x8C, 0x6A, 0x3A), S(2.5f))
 	, RewardCircle(Rgb(0xFF, 0xEF, 0xC2), S(65), Rgb(0x6E, 0x4B, 0x1A), S(4))
 	, FailCircle(Rgb(0xFF, 0xE0, 0xDC), S(65), Rgb(0xB8, 0x30, 0x2F), S(4))
 {
@@ -78,7 +76,7 @@ FStashSampleStyle::FStashSampleStyle(const UStashSampleSubsystem& Sample)
 		FName("itemSlot_purple"), FName("itemSlot_yellow"), FName("itemSlot_green"), FName("itemSlot_red"),
 		FName("button_green"), FName("button_yellow"), FName("button_red"), FName("modal_base"),
 		FName("gem_icon_128px"), FName("coin_icon_128px"), FName("chestRuby_icon_128px"), FName("adventure_icon_128px"),
-		FName("store_icon_128px"), FName("armor_icon_128px"), FName("settings_icon_128px"), FName("tickV1_icon_128px"),
+		FName("store_icon_128px"), FName("armor_icon_128px"), FName("tickV1_icon_128px"),
 		FName("close_icon_128px"), FName("stash_logo"), FName("stash_wordmark"), FName("sky")})
 	{
 		FSlateBrush Brush;

@@ -73,8 +73,6 @@ struct FStashSampleStyle
 	FSlateRoundedBoxBrush ShopBar;
 	FSlateRoundedBoxBrush ShopChip;
 	FSlateRoundedBoxBrush ShopPill;
-	FSlateRoundedBoxBrush OptionOn;
-	FSlateRoundedBoxBrush OptionOff;
 	FSlateRoundedBoxBrush RewardCircle;
 	FSlateRoundedBoxBrush FailCircle;
 	FButtonStyle GreenButton;

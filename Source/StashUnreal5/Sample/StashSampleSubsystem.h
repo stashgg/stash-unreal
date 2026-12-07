@@ -23,7 +23,7 @@ struct FStashShopProduct
 	FString Name;
 	FString Description;
 	FString Price;          // "4.99"
-	FName Icon;             // texture name under /Game/StashSample/Shop
+	FName Icon;             // texture name under /Game/StashSample/Art
 	FName Card;             // card_purple, ...
 	FName Slot;             // itemSlot_purple, ...
 	FString Platform;       // purchase platform sent with the link: IOS or ANDROID
@@ -37,7 +37,7 @@ struct FStashShopGrant
 };
 
 /**
- * The Stash sample app. Shows the test UI (Test, Settings, Instances, Shop) when the game starts, keeps the
+ * The Stash sample app. Shows the test UI (Test, Settings, Sample Shop, Instances) when the game starts, keeps the
  * presentation options, signs links with the selected instance, and turns every Stash event into a callback chip.
  * The calls into the Stash plugin are in the Actions and Events sections of the .cpp; the rest is sample plumbing.
  */
@@ -60,6 +60,9 @@ public:
 	FStashBrowserConfig BrowserConfig;
 	bool bKeepAlive = false;        // Android: foreground service while the browser is open
 	FStashScannerConfig ScannerConfig;
+	bool IsLandscapeLocked() const { return bLockLandscape; }
+	/** Settings > Lock app to landscape: off rotates with the device, on stays in landscape (the landscape-only game case). */
+	void SetLockLandscape(bool bLock);
 
 	// ---- actions ----
 	void OpenCard(const FString& Url);
@@ -107,7 +110,7 @@ private:
 	void Chip(const FString& Text) const;
 	void CardEnded(const FString& Text);
 	TArray<FStashShopGrant> Grant(const FStashShopProduct& Product);
-	void OpenShopCheckout(const FString& Url);
+	static FStashSampleInstance TestInstance();
 	bool Tick(float DeltaTime);
 	void LoadTextures();
 
@@ -122,4 +125,5 @@ private:
 	FString PendingCardUrl;
 	FStashCardConfig PendingCardConfig;
 	int32 PendingProduct = INDEX_NONE;
+	bool bLockLandscape = false;
 };
